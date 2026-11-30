@@ -66,21 +66,42 @@ for file in "$app/bin/$target" "$app/lib/"*; do
     if [[ -f "$lib/$dep" && ! -f "$app/lib/$dep" ]]; then fail "Missing bundled library: $dep"; fi
   done < <(patchelf --print-needed "$file")
 done
+
 # Resolve dependencies with build-machine environment overrides removed.
+bundle_lib="$(realpath -e -- "$app/lib")" ||
+  fail "Cannot resolve bundled library directory"
+
 for file in "$app/bin/$target" "$app/lib/"*; do
-  report="$(env -u LD_LIBRARY_PATH -u LD_PRELOAD -u LD_AUDIT LC_ALL=C ldd "$file" 2>&1)" || fail "Dependency check failed: $file: $report"
-  [[ "$report" != *'not found'* ]] || fail "Unresolved dependency: $report"
+  report="$(env -u LD_LIBRARY_PATH -u LD_PRELOAD -u LD_AUDIT LC_ALL=C ldd "$file" 2>&1)" ||
+    fail "Dependency check failed: $file: $report"
+
+  [[ "$report" != *'not found'* ]] ||
+    fail "Unresolved dependency: $report"
+
   while IFS= read -r resolved; do
-    case "$resolved" in "$app/lib/"*|/usr/lib/*|/usr/lib64/*|/lib/*|/lib64/*) ;; *) fail "Nonportable dependency: $resolved";; esac
+    canonical="$(realpath -e -- "$resolved")" ||
+      fail "Cannot resolve dependency: $resolved"
+
+    case "$canonical" in
+      "$bundle_lib/"*|/usr/lib/*|/usr/lib64/*|/lib/*|/lib64/*)
+        ;;
+      *)
+        fail "Nonportable dependency: $resolved -> $canonical"
+        ;;
+    esac
   done < <(printf '%s\n' "$report" | sed -n 's/^[[:space:]]*[^ ]* => \(\/.*\) (0x[0-9a-fA-F]*)$/\1/p')
 done
+
+
 cat > "$app/Launch.sh" <<LAUNCH
 #!/usr/bin/env bash
 set -euo pipefail
-root=\"\$(cd -- \"\$(dirname -- \"\${BASH_SOURCE[0]}\")\" && pwd -P)\"
-cd -- \"\$root\"
-exec \"\$root/bin/$target\" \"\$@\"
+root="\$(cd -- "\$(dirname -- "\${BASH_SOURCE[0]}")" && pwd -P)"
+cd -- "\$root"
+exec "\$root/bin/$target" "\$@"
 LAUNCH
+
+
 chmod +x "$app/Launch.sh" "$app/bin/$target"
 # Keep metadata relocatable; desktop-menu installation is a separate step.
 [[ "$app_name" != *$'\n'* && "$app_name" != *$'\r'* ]] || fail 'Invalid application name'
