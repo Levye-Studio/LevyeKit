@@ -136,7 +136,7 @@ class GenerateLauncherResources {
     write(manifest, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
         "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"" + xml(packageName) +
         "\" android:versionName=\"" + xml(versionName) + "\" android:versionCode=\"" + versionCode + "\">\n" +
-        "<uses-feature android:glEsVersion=\"0x00020000\" android:required=\"true\"/>\n" +
+        "<uses-feature android:glEsVersion=\"0x00030000\" android:required=\"true\"/>\n" +
         "<application android:label=\"@string/app_name\" android:icon=\"@mipmap/ic_launcher\" " +
         "android:roundIcon=\"@mipmap/ic_launcher_round\" android:hasCode=\"false\">\n" +
         "<activity android:name=\"android.app.NativeActivity\" android:launchMode=\"singleTask\" " +

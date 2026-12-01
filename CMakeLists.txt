@@ -180,10 +180,15 @@ if(LEVYE_WITH_IOS)
     # raylib-iOS release/6.2 has a native backend but no iOS branch in
     # LibraryConfigurations.cmake. Supply its compile definitions directly.
     set(PLATFORM_CPP PLATFORM_IOS)
-    set(GRAPHICS GRAPHICS_API_OPENGL_ES2)
+    #set(GRAPHICS GRAPHICS_API_OPENGL_ES2)
+    set(GRAPHICS GRAPHICS_API_OPENGL_ES3)
     set(OPENGL_VERSION "OFF" CACHE STRING "" FORCE)
     set(USE_EXTERNAL_GLFW OFF CACHE STRING "" FORCE)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+elseif(LEVYE_WITH_ANDROID)
+    set(PLATFORM Android CACHE STRING "raylib platform" FORCE)
+    set(OPENGL_VERSION "ES 3.0" CACHE STRING "raylib graphics version" FORCE)
+    set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
 elseif(EMSCRIPTEN)
     set(PLATFORM Web CACHE STRING "raylib platform" FORCE)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -341,6 +346,18 @@ if(NOT LEVYE_RAYLIB_VERSION_LINE)
     message(FATAL_ERROR
         "Local raylib source must be version 6.2: "
         "${FETCHCONTENT_SOURCE_DIR_RAYLIB}")
+endif()
+
+if(LEVYE_WITH_ANDROID)
+    include(cmake/LevyeAndroidRaylib.cmake)
+
+    levye_prepare_android_raylib(
+        "${FETCHCONTENT_SOURCE_DIR_RAYLIB}"
+        LEVYE_ANDROID_RAYLIB_SOURCE
+    )
+
+    set(FETCHCONTENT_SOURCE_DIR_RAYLIB
+        "${LEVYE_ANDROID_RAYLIB_SOURCE}")
 endif()
 
 FetchContent_Declare(
