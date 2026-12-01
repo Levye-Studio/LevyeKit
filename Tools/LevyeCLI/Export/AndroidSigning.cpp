@@ -12,6 +12,7 @@
 #include <string_view>
 #include <toml++/toml.hpp>
 
+#include "../AndroidToolchain.hpp"
 #include "../FileTransaction.hpp"
 #include "../ProcessArguments.hpp"
 
@@ -79,7 +80,8 @@ bool IsValidPackage(const std::string& package) {
   return std::regex_match(package, pattern);
 }
 
-bool GenerateKeystore(const fs::path& keystore, const std::string& alias) {
+bool GenerateKeystore(const fs::path& keystore, const std::string& alias,
+                      const std::string& toolchainCommand) {
   std::error_code error;
 
 #ifndef _WIN32
@@ -121,7 +123,7 @@ bool GenerateKeystore(const fs::path& keystore, const std::string& alias) {
   }
 
   const std::string command =
-      "keytool -genkeypair"
+      toolchainCommand + "keytool -genkeypair"
       " -storetype PKCS12"
       " -keyalg RSA"
       " -keysize 3072"
@@ -154,8 +156,9 @@ bool GenerateKeystore(const fs::path& keystore, const std::string& alias) {
   return true;
 }
 
-bool VerifyKeystore(const fs::path& keystore, const std::string& alias) {
-  const std::string command = "keytool -list -keystore " +
+bool VerifyKeystore(const fs::path& keystore, const std::string& alias,
+                    const std::string& toolchainCommand) {
+  const std::string command = toolchainCommand + "keytool -list -keystore " +
                               LevyeCLI::QuoteArgument(keystore.string()) + " -alias " +
                               LevyeCLI::QuoteArgument(alias);
 
@@ -258,7 +261,7 @@ bool SaveConfiguration(const fs::path& projectDirectory, const fs::path& keystor
 
 }  // namespace
 
-bool AndroidSigning::EnsureConfigured(const fs::path& projectDirectory) {
+bool AndroidSigning::EnsureConfigured(const fs::path& projectDirectory, std::string_view format) {
   const auto project = ProjectLoader::Load(projectDirectory / "levye.project");
 
   if (!project) {
@@ -382,14 +385,15 @@ bool AndroidSigning::EnsureConfigured(const fs::path& projectDirectory) {
     return false;
   }
 
+  const auto toolchainCommand = LevyeCLI::AndroidToolchainCommand(format);
   if (*choice == "1") {
-    std::cout << "[Levye] Generating production keystore...\n";
+    std::cout << "[Levye] Generating production keystore...\n" << std::flush;
 
-    if (!GenerateKeystore(keystore, *alias)) {
+    if (!GenerateKeystore(keystore, *alias, toolchainCommand)) {
       return false;
     }
   } else {
-    if (!VerifyKeystore(keystore, *alias)) {
+    if (!VerifyKeystore(keystore, *alias, toolchainCommand)) {
       return false;
     }
   }

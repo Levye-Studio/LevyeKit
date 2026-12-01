@@ -211,18 +211,7 @@ endif()
 
 # A caller-provided source override takes priority.
 if(NOT FETCHCONTENT_SOURCE_DIR_RAYLIB)
-    if(DEFINED ENV{LEVYE_DEPENDENCY_CACHE}
-       AND NOT "$ENV{LEVYE_DEPENDENCY_CACHE}" STREQUAL "")
-        set(LEVYE_CACHE_ROOT "$ENV{LEVYE_DEPENDENCY_CACHE}")
-    elseif(DEFINED ENV{XDG_CACHE_HOME}
-           AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
-        set(LEVYE_CACHE_ROOT "$ENV{XDG_CACHE_HOME}/levye/dependencies")
-    elseif(DEFINED ENV{HOME})
-        set(LEVYE_CACHE_ROOT "$ENV{HOME}/.cache/levye/dependencies")
-    else()
-        message(FATAL_ERROR
-            "Set LEVYE_DEPENDENCY_CACHE to a writable cache directory.")
-    endif()
+    include(cmake/LevyeCache.cmake)
 
     set(LEVYE_RAYLIB_CACHE
         "${LEVYE_CACHE_ROOT}/raylib/${LEVYE_RAYLIB_CACHE_VERSION}")

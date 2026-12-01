@@ -1,0 +1,25 @@
+# The dependency cache and managed toolchains share a per-user cache base.
+if(DEFINED ENV{LEVYE_DEPENDENCY_CACHE}
+   AND NOT "$ENV{LEVYE_DEPENDENCY_CACHE}" STREQUAL "")
+    set(LEVYE_CACHE_ROOT "$ENV{LEVYE_DEPENDENCY_CACHE}")
+    set(LEVYE_TOOLS_CACHE "${LEVYE_CACHE_ROOT}/tools")
+else()
+    if(NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+        set(_levye_cache_base "$ENV{XDG_CACHE_HOME}/levye")
+    elseif(CMAKE_HOST_WIN32 AND NOT "$ENV{HOME}" STREQUAL ""
+           AND IS_DIRECTORY "$ENV{HOME}/.cache/levye/dependencies")
+        set(_levye_cache_base "$ENV{HOME}/.cache/levye")
+    elseif(CMAKE_HOST_WIN32 AND NOT "$ENV{LOCALAPPDATA}" STREQUAL "")
+        set(_levye_cache_base "$ENV{LOCALAPPDATA}/levye")
+    elseif(CMAKE_HOST_WIN32 AND NOT "$ENV{USERPROFILE}" STREQUAL "")
+        set(_levye_cache_base "$ENV{USERPROFILE}/AppData/Local/levye")
+    elseif(NOT "$ENV{HOME}" STREQUAL "")
+        set(_levye_cache_base "$ENV{HOME}/.cache/levye")
+    else()
+        message(FATAL_ERROR
+            "Set LEVYE_DEPENDENCY_CACHE to a writable cache directory.")
+    endif()
+    set(LEVYE_CACHE_ROOT "${_levye_cache_base}/dependencies")
+    set(LEVYE_TOOLS_CACHE "${_levye_cache_base}/tools")
+    unset(_levye_cache_base)
+endif()

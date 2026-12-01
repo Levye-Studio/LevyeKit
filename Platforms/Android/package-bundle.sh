@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 set +x
+source "$(dirname "$0")/toolchain-versions.sh"
 
 if [[ $# -ne 7 ]]; then
   echo "Usage: package-bundle.sh WORK_DIR OUTPUT AAPT2 PLATFORM_JAR BUNDLETOOL KEYSTORE ALIAS" >&2
@@ -54,8 +55,8 @@ echo "[Levye] Linking Android protobuf resources..."
   -A "$work_dir/assets" \
   -R "$work_dir/compiled-resources.zip" \
   -I "$platform_jar" \
-  --min-sdk-version 29 \
-  --target-sdk-version 35
+  --min-sdk-version "$android_min_api" \
+  --target-sdk-version "$android_platform_api"
 
 unzip -q "$proto_apk" -d "$module_dir"
 

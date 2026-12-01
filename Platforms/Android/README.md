@@ -4,11 +4,40 @@ Android tooling is optional for desktop builds. LevyeKit uses raylib's
 NativeActivity backend on Android, links the existing game callbacks into
 `libmain.so`, and keeps desktop dynamic loading and hot reload unchanged.
 
-Install CMake, Ninja, Bash, a Java JDK with `keytool`, and Android SDK
-platform-tools, platform 35, build-tools 36.0.0, and NDK 27.0.12077973.
-Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` if your SDK is outside
-`~/Library/Android/sdk`. `ANDROID_NDK_HOME`, `ANDROID_BUILD_TOOLS`, and
-`ANDROID_PLATFORM_JAR` override the corresponding defaults.
+## Toolchain setup
+
+Install CMake 3.20+, Ninja, Bash, `zip`, and `unzip`. Automatic downloads also use
+`curl`. Use Git Bash and native Windows CMake and Ninja on Windows. Google host
+binaries target x86-64 Linux and Windows, and Intel and Apple silicon macOS.
+On Apple silicon, install Rosetta if a pinned SDK tool requires it.
+
+The first Android build, run, or export checks for a compatible JDK and SDK.
+Confirm the proposed installation, then review and accept any required licenses
+in Google's SDK Manager. Levye continues the command after setup. Project
+creation leaves the toolchain untouched, and Android Studio, Gradle, and the
+emulator are optional.
+[Google SDK Manager documentation](https://developer.android.com/tools/sdkmanager)
+
+Levye installs missing tools into `~/.cache/levye/tools/android`, or
+`$XDG_CACHE_HOME/levye/tools/android` when set. On Windows the default is
+`%LOCALAPPDATA%/levye/tools/android`, with an existing `$HOME/.cache/levye`
+dependency cache taking precedence. If you set `LEVYE_DEPENDENCY_CACHE`, tools
+go in its `tools/android` subdirectory. Choose a cache outside your projects
+and the LevyeKit checkout. Signing keys stay in their existing
+locations outside the cache. Builds can run offline once the Android tools and
+the project's ordinary CMake dependencies are available locally.
+
+For a manual installation, set `JAVA_HOME` or put a JDK 17 or later on `PATH`.
+Point `ANDROID_HOME` or `ANDROID_SDK_ROOT` at an SDK with platform-tools, Android
+Platform 35, Build Tools 36.0.0, and NDK 27.0.12077973. Levye also checks the
+standard SDK location, tools on `PATH`, and its cache. `ANDROID_NDK_HOME`,
+`ANDROID_BUILD_TOOLS`, and `ANDROID_PLATFORM_JAR` select individual components.
+Levye reuses compatible components and writes missing packages only to its cache.
+
+For CI, set `LEVYE_ANDROID_PROVISION=1` to allow downloads without a terminal.
+Use an SDK with licenses already accepted via `sdkmanager --licenses`, or
+reuse a Levye cache prepared in an interactive session. Google SDK Manager
+checks those acceptance records during installation.
 
 ```sh
 levye new MyGame --android
@@ -159,12 +188,10 @@ by generated projects.
 
 ## App Bundle tooling and verification
 
-AAB and combined exports require `jarsigner`, `unzip`, and bundletool, in addition
-to the Android tooling above. LevyeKit automatically downloads pinned bundletool
-1.18.3 to `~/.levye/tools/android/bundletool.jar` when missing, using `curl`, and
-checks its SHA-256 with `sha256sum` or `shasum`. A valid cached JAR is reused;
-a checksum mismatch fails rather than silently replacing it. Remove an invalid
-cached file and retry. First-time installation needs internet access.
+AAB and combined exports use the JDK's `jarsigner` and bundletool. Levye downloads
+pinned bundletool 1.18.3 on demand, verifies its SHA-256, and stores it in the
+`bundletool` subdirectory of the Android tool cache. A previously verified
+bundletool at `~/.levye/tools/android/bundletool.jar` can also be reused.
 
 `LEVYE_ANDROID_BUNDLETOOL` overrides the JAR path; an invalid explicit path
 fails without downloading a replacement. Custom JARs are the developer's
@@ -174,12 +201,13 @@ APK-only exports do not need bundletool. The AAB packager assembles protobuf
 resources and native libraries, signs with `jarsigner`, validates with
 bundletool and verifies the JAR signature before publication.
 
-Verify an exported bundle independently (substitute the actual filename):
+Set `BUNDLETOOL_JAR` to the path to your bundletool JAR, then substitute the
+actual bundle filename below.
 
 ```sh
-java -jar ~/.levye/tools/android/bundletool.jar validate --bundle=GAME.aab
+java -jar "$BUNDLETOOL_JAR" validate --bundle=GAME.aab
 jarsigner -verify GAME.aab
-java -jar ~/.levye/tools/android/bundletool.jar dump config --bundle=GAME.aab
+java -jar "$BUNDLETOOL_JAR" dump config --bundle=GAME.aab
 ```
 
 The bundle configuration requests `PAGE_ALIGNMENT_16K` for uncompressed native
@@ -187,9 +215,9 @@ libraries. To test an AAB on a connected device, generate and install APKs with
 bundletool (use your configured key and alias if explicitly signing the APKs):
 
 ```sh
-java -jar ~/.levye/tools/android/bundletool.jar build-apks \
+java -jar "$BUNDLETOOL_JAR" build-apks \
   --bundle=GAME.aab --output=GAME.apks --overwrite
-java -jar ~/.levye/tools/android/bundletool.jar install-apks --apks=GAME.apks
+java -jar "$BUNDLETOOL_JAR" install-apks --apks=GAME.apks
 ```
 
 Without explicit signing options, bundletool uses its debug signing workflow;
@@ -239,10 +267,14 @@ module rather than dropping it. Desktop `levye new --with` and `levye add`
 continue to work. A generated project uses its existing `Source/Game.cpp` and
 any sources listed in `Source/CMakeLists.txt`; no Android gameplay copy is made.
 
-The APK targets ARM64 and Android API 29 or newer. The packaging script signs
-and checks the APK, and aligns its libraries and ZIP entries for 16 KiB pages.
-Check a connected emulator with `adb devices`. For background/resume testing,
-press Home and reopen the app. For platform diagnostics, inspect `adb logcat`.
+Packages target `arm64-v8a` and require Android 10 (API 29) or later.
+The packaging script signs and checks the APK and aligns its libraries and ZIP
+entries for 16 KiB pages.
+Enable USB debugging and authorize your computer for a physical device, or
+start an emulator with compatible ARM64 support. Set `ANDROID_SERIAL` if more
+than one compatible device is connected. Check connections with `adb devices`.
+For background/resume testing, press Home and reopen the app. For platform
+diagnostics, inspect `adb logcat`.
 Portrait and landscape layouts use the shared display viewport; the generated
 Android logical resolution is 720x1280. Set `[display].orientation = "landscape"`
 and choose a landscape logical size to lock the activity. Android builds reject
@@ -254,9 +286,9 @@ the drawable area. `edge_to_edge` exposes the entire visible area for UI.
 The repository Sandbox remains a separate interactive example:
 
 ```sh
-bash Platforms/Android/package-sandbox.sh Debug
-adb install -r Targets/android-Debug/bin/Sandbox.apk
-adb shell am start -n com.levyekit.sandbox/android.app.NativeActivity
+bash Platforms/Android/with-android.sh apk bash Platforms/Android/package-sandbox.sh Debug
+bash Platforms/Android/with-android.sh adb bash Platforms/Android/run-project.sh \
+  Targets/android-Debug/bin/Sandbox.apk com.levyekit.sandbox
 ```
 
 Its Android package intentionally includes only the core scenes; the script

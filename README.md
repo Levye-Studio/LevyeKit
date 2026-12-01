@@ -431,6 +431,15 @@ remains experimental.
 
 ### Android production builds and exports
 
+Android build, run, and export reuse compatible SDK and JDK tools. On first use,
+Levye offers to install missing tools in `~/.cache/levye/tools/android` on
+Linux and macOS or `%LOCALAPPDATA%/levye/tools/android` on Windows. Google SDK
+Manager prompts for license acceptance. With the toolchain and dependencies
+available locally, builds work offline. Android packages require an ARM64
+device or compatible emulator running Android 10 or later. See the Android
+guide for host prerequisites, cache overrides, manual setup, and CI.
+[Android toolchain setup](Platforms/Android/README.md#toolchain-setup)
+
 ```sh
 levye build --android --release --sign
 levye export --android

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <string_view>
 
 namespace Levye {
 
@@ -8,7 +9,8 @@ namespace Levye {
 class AndroidSigning {
  public:
   /** @brief Ensures the project has a usable production-signing configuration. */
-  static bool EnsureConfigured(const std::filesystem::path& projectDirectory);
+  static bool EnsureConfigured(const std::filesystem::path& projectDirectory,
+                               std::string_view format);
 };
 
 }  // namespace Levye

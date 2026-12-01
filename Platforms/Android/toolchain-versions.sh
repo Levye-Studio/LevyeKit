@@ -1,0 +1,9 @@
+# Shared by provisioning and the Android packaging scripts.
+android_min_api=29
+android_platform_api=35
+android_build_tools_version=36.0.0
+android_ndk_version=27.0.12077973
+android_java_major=17
+android_cmdline_build=15859902
+android_bundletool_version=1.18.3
+android_bundletool_sha=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29

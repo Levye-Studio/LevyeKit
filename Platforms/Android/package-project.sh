@@ -116,14 +116,17 @@ if "$production_sign"; then
   esac
 fi
 
+source "$(dirname "$0")/toolchain-versions.sh"
+exe=''
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; esac
 sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-build_tools="${ANDROID_BUILD_TOOLS:-$sdk_root/build-tools/36.0.0}"
-platform_jar="${ANDROID_PLATFORM_JAR:-$sdk_root/platforms/android-35/android.jar}"
-ndk_root="${ANDROID_NDK_HOME:-$sdk_root/ndk/27.0.12077973}"
+build_tools="${ANDROID_BUILD_TOOLS:-$sdk_root/build-tools/$android_build_tools_version}"
+platform_jar="${ANDROID_PLATFORM_JAR:-$sdk_root/platforms/android-$android_platform_api/android.jar}"
+ndk_root="${ANDROID_NDK_HOME:-$sdk_root/ndk/$android_ndk_version}"
 for tool in cmake ninja zip keytool java bash; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
 done
-for tool in "$build_tools/aapt2" "$build_tools/zipalign" "$build_tools/apksigner" \
+for tool in "$build_tools/aapt2$exe" "$build_tools/zipalign$exe" "$build_tools/lib/apksigner.jar" \
             "$ndk_root/build/cmake/android.toolchain.cmake" "$platform_jar"; do
   [[ -e "$tool" ]] || { echo "Missing Android SDK/NDK component: $tool" >&2; exit 2; }
 done
@@ -182,9 +185,23 @@ output_dir="$project_dir/Targets/$(basename "$build_dir")"
 work_dir="$build_dir/apk"
 mkdir -p "$work_dir/lib/arm64-v8a" "$output_dir/bin"
 
+toolchain="$ndk_root/build/cmake/android.toolchain.cmake"
+if [[ -f "$build_dir/CMakeCache.txt" ]]; then
+  cached_toolchain="$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:[^=]*=//p' "$build_dir/CMakeCache.txt" | tr -d '\r')"
+  if [[ -n "$cached_toolchain" && "$cached_toolchain" != "$toolchain" &&
+        ! "$cached_toolchain" -ef "$toolchain" ]]; then
+    # CMake keeps absolute compiler paths from the previously selected NDK.
+    if [[ -L "$project_dir/Build" || -L "$build_dir" ]]; then
+      echo "The Android NDK changed. Use a local build directory to reconfigure." >&2
+      exit 2
+    fi
+    cmake -E rm -rf "$build_dir/CMakeFiles"
+    cmake -E rm -f "$build_dir/CMakeCache.txt"
+  fi
+fi
 set -- -S "$project_dir" -B "$build_dir" -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE="$ndk_root/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
+  -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$android_min_api" -DANDROID_STL=c++_static \
   -DPLATFORM=Android -DCMAKE_BUILD_TYPE="$configuration" \
   -DLEVYE_WITH_ANDROID=ON \
   -DLEVYE_ROOT="$framework_root" \
@@ -195,7 +212,9 @@ fi
 if [[ -n "${LEVYE_TOMLPLUSPLUS_SOURCE_DIR:-}" ]]; then
   set -- "$@" "-DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS=$LEVYE_TOMLPLUSPLUS_SOURCE_DIR"
 fi
+echo "[Levye] Configuring project..."
 cmake "$@"
+echo "[Levye] Building project..."
 cmake --build "$build_dir" --target "${target}Android" -j 8
 
 libraries="$output_dir/lib"
@@ -249,10 +268,10 @@ java -Djava.awt.headless=true "$framework_root/Platforms/Android/GenerateLaunche
   "$assets_real" "$work_dir/res" "$work_dir/AndroidManifest.xml" \
   "$target" "$package" "$orientation" "$app_name" "$version_name" \
   "$version_code" "$icon" "$foreground" "$background"
-"$build_tools/aapt2" compile --dir "$work_dir/res" -o "$work_dir/compiled-resources.zip"
+"$build_tools/aapt2$exe" compile --dir "$work_dir/res" -o "$work_dir/compiled-resources.zip"
 
 if [[ "$package_format" != apk ]]; then
-  bundle_aapt2="${LEVYE_ANDROID_BUNDLE_AAPT2:-$build_tools/aapt2}"
+  bundle_aapt2="${LEVYE_ANDROID_BUNDLE_AAPT2:-$build_tools/aapt2$exe}"
 
   LEVYE_ANDROID_STORE_PASSWORD="$store_password" \
   LEVYE_ANDROID_KEY_PASSWORD="$key_password" \
@@ -270,15 +289,15 @@ if [[ "$package_format" != apk ]]; then
   fi
 fi
 
-"$build_tools/aapt2" link --auto-add-overlay -o "$work_dir/base.apk" \
+"$build_tools/aapt2$exe" link --auto-add-overlay -o "$work_dir/base.apk" \
   --manifest "$work_dir/AndroidManifest.xml" -A "$payload" \
   -R "$work_dir/compiled-resources.zip" \
-  -I "$platform_jar" --min-sdk-version 29 --target-sdk-version 35
+  -I "$platform_jar" --min-sdk-version "$android_min_api" --target-sdk-version "$android_platform_api"
 (
   cd "$work_dir"
   zip -q -0 base.apk lib/arm64-v8a/libmain.so lib/arm64-v8a/libraylib.so
 )
-"$build_tools/zipalign" -f -P 16 4 "$work_dir/base.apk" "$work_dir/aligned.apk"
+"$build_tools/zipalign$exe" -f -P 16 4 "$work_dir/base.apk" "$work_dir/aligned.apk"
 if "$production_sign"; then
   keystore="$signing_keystore"
   alias="$signing_alias"
@@ -306,12 +325,12 @@ signing_failed=false
 if "$production_sign"; then
   LEVYE_ANDROID_STORE_PASSWORD="$store_password" \
   LEVYE_ANDROID_KEY_PASSWORD="$key_password" \
-    "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias "$alias" \
+    java -jar "$build_tools/lib/apksigner.jar" sign --ks "$keystore" --ks-key-alias "$alias" \
       --ks-pass "$store_password_source" --key-pass "$key_password_source" \
       --out "$candidate_apk" "$work_dir/aligned.apk" >/dev/null 2>&1 || signing_failed=true
 else
   LEVYE_ANDROID_DEVELOPMENT_PASSWORD="$development_password" \
-    "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias "$alias" \
+    java -jar "$build_tools/lib/apksigner.jar" sign --ks "$keystore" --ks-key-alias "$alias" \
       --ks-pass "$store_password_source" --key-pass "$key_password_source" \
       --out "$candidate_apk" "$work_dir/aligned.apk" >/dev/null 2>&1 || signing_failed=true
 fi
@@ -320,8 +339,8 @@ if [[ "$signing_failed" == true ]]; then
   echo "Android APK signing failed; check the key alias and key password." >&2
   exit 2
 fi
-if ! "$build_tools/apksigner" verify "$candidate_apk" ||
-   ! "$build_tools/zipalign" -c -P 16 4 "$candidate_apk"; then
+if ! java -jar "$build_tools/lib/apksigner.jar" verify "$candidate_apk" ||
+   ! "$build_tools/zipalign$exe" -c -P 16 4 "$candidate_apk"; then
   rm -f "$candidate_apk"
   echo "Android APK signature or alignment verification failed." >&2
   exit 2

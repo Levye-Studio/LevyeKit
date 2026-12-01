@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "AndroidToolchain.hpp"
 #include "FileTransaction.hpp"
 #include "PlatformPreparation.hpp"
 #include "ProcessArguments.hpp"
@@ -253,7 +254,8 @@ bool BuildCommand::Execute(const std::filesystem::path& projectDirectory,
 
       const auto script = frameworkRoot / "Platforms/Android/package-project.sh";
 
-      std::string command = "bash " + LevyeCLI::QuoteArgument(script.string());
+      std::string command = LevyeCLI::AndroidToolchainCommand(androidFormat) +
+                            "bash " + LevyeCLI::QuoteArgument(script.string());
 
       const auto addArgument = [&](const std::string& value) {
         command += " " + LevyeCLI::QuoteArgument(value);

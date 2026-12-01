@@ -93,7 +93,7 @@ bool AndroidExporter::Execute(const std::filesystem::path& projectDirectory,
     return false;
   }
 
-  if (!AndroidSigning::EnsureConfigured(projectDirectory)) {
+  if (!AndroidSigning::EnsureConfigured(projectDirectory, format)) {
     return false;
   }
 

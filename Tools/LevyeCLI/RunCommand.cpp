@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #endif
 
+#include "AndroidToolchain.hpp"
 #include "BuildCommand.hpp"
 #include "ProcessArguments.hpp"
 #include "WebBuild.hpp"
@@ -184,18 +185,6 @@ bool RunCommand::Execute(const std::filesystem::path& projectDirectory,
   }
 
   if (platform == ProjectPlatform::Android) {
-#if defined(_WIN32)
-    const int adbAvailable = std::system("adb version > NUL 2>&1");
-#else
-    const int adbAvailable = std::system("adb version > /dev/null 2>&1");
-#endif
-
-    if (adbAvailable != 0) {
-      std::cerr << "[Levye] adb is unavailable. Install Android SDK "
-                   "platform-tools and add adb to PATH.\n";
-      return false;
-    }
-
     // BuildCommand prepares Android support if the project was
     // originally created for desktop.
     if (std::filesystem::is_regular_file(projectDirectory / "CMakeLists.txt") &&
@@ -223,18 +212,14 @@ bool RunCommand::Execute(const std::filesystem::path& projectDirectory,
       return false;
     }
 
-    const std::string install = "adb install -r " + LevyeCLI::QuoteArgument(apk.string());
-
-    if (std::system(install.c_str()) != 0) {
-      std::cerr << "[Levye] Android install failed. Check adb devices.\n";
-      return false;
-    }
-
-    const std::string launch =
-        "adb shell am start -n " +
-        LevyeCLI::QuoteArgument(androidProject->androidPackage + "/android.app.NativeActivity");
-
-    return std::system(launch.c_str()) == 0;
+    const auto framework = ExecutablePath::GetDirectory()
+                               .parent_path().parent_path().parent_path();
+    const std::string command =
+        LevyeCLI::AndroidToolchainCommand("adb") + "bash " +
+        LevyeCLI::QuoteArgument((framework / "Platforms/Android/run-project.sh").string()) + " " +
+        LevyeCLI::QuoteArgument(apk.string()) + " " +
+        LevyeCLI::QuoteArgument(androidProject->androidPackage);
+    return std::system(command.c_str()) == 0;
   }
 
   // Desktop execution remains unchanged.
