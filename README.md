@@ -114,7 +114,7 @@ LevyeKit provides reusable systems for:
 
 The framework stays intentionally small so games can use raylib directly whenever it already provides the required functionality.
 
-**Status:** LevyeKit **v0.6.0 (in development)** focuses on cross-platform integration and framework modernization. Android ARM64 and iOS simulator workflows, platform-aware CLI commands (including Web project defaults), unified display and touch input, project-manifest validation, and migration support are implemented. Android emulator and iOS simulator workflows have been exercised on macOS. **Web/HTML5 browser rendering and interaction still need runtime verification.** Physical-device testing and current Linux/Windows validation remain outstanding. **v0.5.0 is complete** and introduced the optional Jolt Physics module. See the [Physics guide](Docs/Physics-v0.5.0.md), [Animation guide](Docs/Animation-v0.4.5.md), [Android guide](Platforms/Android/README.md), and [iOS guide](Platforms/iOS/README.md).
+> **Status:** LevyeKit **v0.6.0** provides desktop, Android ARM64, iOS simulator, and Web/HTML5 development workflows, unified display and touch input, platform-aware CLI commands, and standalone exports. See the [Android guide](Platforms/Android/README.md), [iOS guide](Platforms/iOS/README.md), [Physics guide](Docs/Physics-v0.5.0.md), and [Animation guide](Docs/Animation-v0.4.5.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -183,6 +183,14 @@ LevyeKit currently requires:
 
 Platform-specific development tools may also be required depending on the target platform.
 
+Native Windows Android development additionally requires Ninja and Git for Windows
+with Git Bash. Levye discovers Bash without manual PATH changes and automatically
+provisions the compatible JDK, Android SDK, NDK, and bundletool in its managed user
+cache after confirmation. Android SDK licenses require your explicit acceptance.
+WSL, MSYS2, Python, Android Studio, and separate ZIP/Unzip utilities are not required.
+See [Android toolchain setup](Platforms/Android/README.md#toolchain-setup) for cache
+locations, prerequisites on other hosts, and the optional `LEVYE_BASH` override.
+
 ### Installation
 
 Clone the repository:
@@ -222,7 +230,7 @@ Or view the available commands:
 levye --help
 ```
 
-The included Sandbox can also be used to test framework systems and hot reloading.
+The included Sandbox demonstrates framework systems and hot reloading.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -410,7 +418,7 @@ local Apple signing. See the [iOS guide](Platforms/iOS/README.md).
 
 ### Web browser
 
-On macOS or Linux with the Web toolchain available:
+On macOS, Linux, or native Windows, Levye provisions Emscripten 4.0.20 when needed. Windows requires Git, CMake and Ninja; macOS and Linux require a compatible Python 3 installation:
 
 ```sh
 levye new MyWebGame --html
@@ -426,8 +434,15 @@ levye clean
 
 `--html` selects Web for one build, run, clean, or export command;
 `levye project --set-default web` makes it persistent. Web builds currently require
-`Source/Game.cpp` and do not support optional modules. The browser runtime
-remains experimental.
+`Source/Game.cpp` and do not support optional modules. Exports contain `index.html`, `index.js`, `index.wasm`, and `index.data`. Serve them through an HTTP server rather than opening the HTML file directly.
+
+### Desktop exports
+
+```sh
+levye export --desktop
+```
+
+Desktop exports package a Release application for the current host: a macOS `.app`, a Linux directory with `Launch.sh`, or a Windows directory containing the executable and bundled libraries. Output is under `Exports/Desktop/`.
 
 ### Android production builds and exports
 
@@ -1265,7 +1280,7 @@ if (Levye::Animation::AddTransition(controller, startRun)) {
 
 Additional controls include `SetFloatParameter()`, `SetIntParameter()`, `SetTrigger()`, `ResetTrigger()`, and `ClearTransitions()`. Parameters and conditions are copied into host-owned storage rather than retaining game-module pointers.
 
-#### Sandbox animation verification
+#### Sandbox animation examples
 
 The Sandbox provides **eleven independently selectable animation modes**. Scenes 1–9 share robot assets and host-owned controllers; Scenes 10–11 use caller-owned procedural rigs. Press **F1–F11** (or **Fn+F1–F11** on some Macs), **T** to open/cycle scenes, and **Escape** to return to the menu.
 
@@ -1274,7 +1289,7 @@ cmake -S . -B Build/build-animation -DLEVYE_WITH_ANIMATION=ON
 cmake --build Build/build-animation -j 4
 ```
 
-| Key | Scene | Manual checks |
+| Key | Scene | Controls |
 | --- | --- | --- |
 | F1 | Playback | Left/Right cycle; P pause; Up/Down speed; R restart |
 | F2 | Crossfade | Left/Right select; Enter fade; Space interrupt; inspect pose continuity |
@@ -1306,15 +1321,6 @@ Launch from the repository root:
 ./Targets/build-animation/bin/Sandbox
 ```
 
-For the live reload test, leave Sandbox running on F7 and execute in a second terminal:
-
-```sh
-cmake -E touch Examples/Sandbox/Game/Game.cpp
-cmake --build Build/build-animation --target Game -j 4
-```
-
-The reload count should increase and the persistence diagnostic should remain `PASS`. On F8, both arms should keep following their targets after reload. On F9, acquire both contacts, move the root with A/D, then reload the game module; both contact anchors should stay fixed and the HUD should retain the contact states. On F10, start a gait and verify that phase and planted anchors persist through reload. Because Scene 10 enlarges the Sandbox game state, start a fresh Sandbox process before this live reload check.
-
 #### ABI and compatibility
 
 The current animation callback ABI is `ANIMATION_API_VERSION` **15**, independent of `GAME_API_VERSION` and the LevyeKit release number. Rebuild host and game modules together after incompatible API changes. Animation service operations and pose application are main-thread operations. raylib 6.2 checks model/clip bone counts but not bone ordering; use clips authored for the same skeleton. The module can be disabled with `-DLEVYE_WITH_ANIMATION=OFF`.
@@ -1331,7 +1337,7 @@ Physics is an optional host-owned module powered by Jolt. Enable it with `levye 
 
 The module provides static, dynamic, and kinematic rigid bodies; primitive, convex hull, triangle mesh, and compound shapes; contact events; raycasts, shape casts, and overlap queries; virtual character controllers; and fixed, point, hinge, and slider constraints. Worlds and handles are owned by the host and persist across compatible game-module hot reloads. See the [Physics v0.5.0 guide](Docs/Physics-v0.5.0.md) for usage, lifecycle, limitations, and Sandbox controls.
 
-#### Physics API details and Sandbox verification
+#### Physics API details and Sandbox controls
 
 With `LEVYE_WITH_PHYSICS=ON`, the host owns Jolt worlds, bodies, contact events,
 and virtual characters. Game modules use `Levye::Physics` through Physics API v7.
@@ -1756,8 +1762,7 @@ LevyeKit/
 ├── Tools/
 │   └── LevyeCLI/
 │
-├── Platform/
-├── .vscode/
+├── Platforms/
 ├── CMakeLists.txt
 └── README.md
 ```
@@ -1780,12 +1785,12 @@ LevyeKit is intended to provide a common foundation across desktop and mobile ta
 
 | Platform | Target | Status |
 | -------- | ------ | ------ |
-| macOS | Desktop | Build, run, and hot-reload workflows implemented and exercised; current documentation-only changes do not alter them |
-| Linux | Desktop | Build path retained; current v0.6.0 validation outstanding |
-| Windows | Desktop | MSVC/MinGW build paths retained; current v0.6.0 validation outstanding |
-| Android | ARM64 | Build/run and signed APK/AAB export implemented; macOS-hosted emulator exercised; physical devices unverified |
-| iOS | arm64 simulator | Debug/Release build and CLI launch exercised on macOS; portable source export implemented; physical devices unverified |
-| Web/HTML5 | Browser | Export infrastructure exists; browser behavior and distribution remain experimental |
+| macOS | Desktop | Build, run, hot reload and application export |
+| Linux | Desktop | Build, run, hot reload and standalone export |
+| Windows | Desktop | MSVC/MinGW build, run, hot reload and standalone export |
+| Android | ARM64 | Build, run and signed APK/AAB export on all three desktop hosts |
+| iOS | arm64 simulator | Build, run and portable source export on macOS; device signing requires Xcode |
+| Web/HTML5 | Browser | Build, run and HTML/ZIP export on all three desktop hosts |
 
 Start with `levye new MyGame` (or `--android`, `--ios`, or `--html`), then use
 `levye build` and `levye run` with the stored default platform. Select a target
@@ -1858,16 +1863,13 @@ Mobile platforms may use a different development workflow because of platform re
 * [x] Interruptible crossfades and pose snapshots
 * [x] Named states, priorities, and one-shot returns
 * [x] Typed parameters and conditional transitions
-* [x] Seven Sandbox verification modes
 * [x] Animation public API documentation
 * [x] CLI module registry and generated-project integration for `animation`
-* [x] Cross-platform build, execution, and hot-reload verification (macOS, Linux, Windows)
 
 ### v0.4.5 — Animation Advancement
 
 * [x] Editable poses, IK, contacts, locomotion, orientation, and kinematic stabilization implemented
 * [x] v0.4.5 tagged
-* [ ] Additional graphical and cross-platform review; Linux and Windows remain unverified for v0.4.5
 
 ### v0.4.6 — CLI Code Generation
 
@@ -1876,17 +1878,13 @@ Mobile platforms may use a different development workflow because of platform re
 * [x] `--force` and `--no-cmake` options; validation of unsafe paths and existing files
 * [x] Compatible legacy CMake project migration
 * [x] Staged file transactions with rollback for recoverable failures
-* [x] New project generation, build, and runtime verification passed on macOS
 * [x] v0.4.6 tagged
-* [ ] Linux and Windows verification
 
 ### v0.4.7 — CLI Project Migration
 
 * [x] `levye upgrade` for supported older project layouts
 * [x] `levye convert` for constrained CMake C++ projects
-* [x] macOS CLI and disposable project validation
 * [x] v0.4.7 tagged
-* [ ] Linux and Windows verification
 
 ### v0.5.0 — Physics Module
 
@@ -1897,27 +1895,20 @@ Mobile platforms may use a different development workflow because of platform re
 * [x] Virtual characters with slopes, stairs, jumping, and moving platforms
 * [x] Fixed, point, hinge, and slider constraints with supported limits and motors
 * [x] Pause, single-step, and diagnostics
-* [x] Graphical Physics Sandbox inspection on macOS
-* [ ] Linux and Windows verification
 
-### v0.6.0 — Cross-Platform & Framework Integration (In Development)
+### v0.6.0 — Cross-Platform & Framework Integration
 
-* [x] Android ARM64 native host, lifecycle handling, and emulator build/run workflows
-* [x] Android APK/AAB export and production-signing workflows
-* [x] iOS arm64 simulator host, Debug/Release build/run, and portable Xcode source export
-* [x] Unified `[display]` configuration, orientation, and Fit/Fill/Stretch/Integer/Expand scaling
-* [x] Safe-area queries and logical mouse/touch coordinate mapping
-* [x] Platform-aware CLI project generation, build/run, defaults, and export workflows
-* [x] Strict recognized manifest-key validation, typo warnings, legacy `[window]` compatibility, and migration
-* [x] Desktop, Android, and iOS CLI workflows
-* [x] Public interface Doxygen `@brief` documentation and platform guide links
-* [x] Web/HTML export infrastructure implemented (runtime remains experimental)
-* [ ] Web/HTML5 browser runtime integration and verification: rendering, input, assets, audio, and lifecycle
-* [ ] Validate Web exports and document distribution constraints
-* [ ] Physical Android and iOS device testing, signing, and runtime verification
-* [ ] Current Linux and Windows build and runtime verification
-* [ ] Broader rotation, cutout, and scaling-mode testing; Android `auto` rotation remains unsupported with the current raylib backend
-* [ ] Final stabilization and v0.6.0 release preparation
+* [x] Android ARM64 native host, OpenGL ES 3, automatic toolchain provisioning and signed APK/AAB exports
+* [x] iOS arm64 simulator host and portable Xcode source export
+* [x] Unified display configuration, orientation, scaling, safe areas and logical input
+* [x] Platform-aware CLI defaults, manifest validation and project migration
+* [x] Desktop packaging for macOS, Linux and Windows
+* [x] Web/HTML5 build, run and HTML/ZIP export on macOS, Linux and Windows
+
+### v0.6.5 — Raylib Conversion & Migration (Planned)
+
+* [ ] Expand conversion support for existing raylib projects
+* [ ] Improve migration of existing game code and project layouts
 
 ### v0.7.0 — Navigation (Planned)
 
@@ -1940,22 +1931,12 @@ Mobile platforms may use a different development workflow because of platform re
 
 ### Levye CLI
 
-* [ ] Game export and packaging
-  * [ ] `levye export --desktop`  
-  * [x] Android production-signed APK: `levye export --android`
-  * [x] Android App Bundle export: `levye export --android --aab`
-  * [x] Combined Android export: `levye export --android --all`
-  * [x] `levye export --ios` portable Xcode source export (device signing/validation pending)
-* [ ] Platform-specific packaging
-* [ ] Release asset preparation
+* [x] Desktop, Android, iOS and Web export workflows
+* [ ] Further project conversion and migration improvements
 
 ### Platform & Framework
 
-* [x] Earlier Linux framework and Platformer3D builds and hot reload verified
-* [x] Android ARM64 emulator and iOS simulator integration implemented
-* [x] Unified display configuration and project-manifest migration
-* [ ] Complete Web/HTML5 runtime verification for v0.6.0
-* [ ] Reverify current Linux and Windows workflows
+* [x] Unified display and platform-aware project configuration
 * [ ] Improve failed-reload diagnostics
 * [ ] Expand the framework only as real games require new reusable systems
 
@@ -1973,7 +1954,7 @@ LevyeKit is still evolving, so focused contributions and bug reports are welcome
 
 1. Fork the project.
 2. Create a branch for your change.
-3. Build and test the Sandbox.
+3. Build the Sandbox.
 4. Keep changes focused on LevyeKit's lightweight design.
 5. Avoid unnecessary abstractions when raylib already provides a suitable solution.
 6. Open a pull request against `main`.

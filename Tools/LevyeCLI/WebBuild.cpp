@@ -11,6 +11,8 @@
 #include <toml++/toml.hpp>
 
 #include "ProcessArguments.hpp"
+#include "WebToolchain.hpp"
+#include "ConsolePath.hpp"
 
 namespace Levye {
 namespace fs = std::filesystem;
@@ -24,10 +26,6 @@ fs::path WebBuild::Output(const fs::path& project, BuildConfiguration configurat
 }
 
 bool WebBuild::Execute(const fs::path& directory, BuildConfiguration configuration) {
-#if defined(_WIN32)
-  std::cerr << "[Levye] Web builds currently require macOS or Linux.\n";
-  return false;
-#else
   try {
     const auto root = fs::canonical(directory);
     const auto framework = ExecutablePath::GetDirectory().parent_path().parent_path().parent_path();
@@ -101,32 +99,20 @@ bool WebBuild::Execute(const fs::path& directory, BuildConfiguration configurati
 
     fs::create_directories(output);
 
-    const auto q = [](const fs::path& path) { return LevyeCLI::QuoteArgument(path.string()); };
-    const auto sdk = "bash " + q(framework / "Platforms/Web/with-emsdk.sh") + " ";
     const std::string configurationName(ToString(configuration));
-    const std::string configure = sdk + "emcmake cmake -S " + q(framework / "Platforms/Web") +
-                                  " -B " + q(build) + " -DCMAKE_BUILD_TYPE=" + configurationName +
-                                  " " + q("-DLEVYE_ROOT=" + framework.string()) + " " +
-                                  q("-DLEVYE_PROJECT_ROOT=" + root.string()) + " " +
-                                  q("-DLEVYE_WEB_OUTPUT=" + output.string()) + " " +
-                                  q("-DLEVYE_WEB_PAYLOAD=" + payload.string());
-
     std::cout << "[Levye] Configuring Web " << configurationName << "...\n" << std::flush;
-    if (std::system(configure.c_str()) != 0 ||
-        std::system(
-            (sdk + "cmake --build " + q(build) + " --config " + configurationName).c_str()) != 0)
+    if (!LevyeCLI::BuildWeb(framework, root, build, output, payload, configurationName))
       return false;
 
     for (const auto* name : {"index.html", "index.js", "index.wasm", "index.data"})
       if (!fs::is_regular_file(output / name))
         throw std::runtime_error(std::string("Missing Web output: ") + name);
 
-    std::cout << "[Levye] Web " << configurationName << " build: " << output << '\n';
+    LevyeCLI::PrintConsolePath("[Levye] Web " + configurationName + " build: ", output);
     return true;
   } catch (const std::exception& e) {
     std::cerr << "[Levye] Web build failed: " << e.what() << '\n';
     return false;
   }
-#endif
 }
 }  // namespace Levye

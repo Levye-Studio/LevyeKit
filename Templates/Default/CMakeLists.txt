@@ -201,6 +201,13 @@ set_target_properties(
         "${LEVYE_TARGET_DIRECTORY}/bin"
 )
 
+# LEVYE_WINDOWS_MULTI_CONFIG_OUTPUT_BEGIN
+if(WIN32 AND CMAKE_CONFIGURATION_TYPES)
+    include("${LEVYE_ROOT}/cmake/LevyeWindowsDesktopOutput.cmake")
+    levye_windows_desktop_output(${PROJECT_NAME} Game)
+endif()
+# LEVYE_WINDOWS_MULTI_CONFIG_OUTPUT_END
+
 # Deploy raylib's shared library beside the game executable.
 # Windows requires runtime DLL dependencies to be discoverable
 # when the executable starts.

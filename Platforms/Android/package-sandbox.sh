@@ -38,7 +38,7 @@ cp -R "$repo_root/Examples/Sandbox/Assets" "$work_dir/assets/Assets"
   -I "$platform_jar" --min-sdk-version "$android_min_api" --target-sdk-version "$android_platform_api"
 (
   cd "$work_dir"
-  zip -q -0 base.apk lib/arm64-v8a/libmain.so lib/arm64-v8a/libraylib.so
+  "$BASH" "$repo_root/Platforms/Android/archive.sh" java store base.apk lib/arm64-v8a/libmain.so lib/arm64-v8a/libraylib.so
 )
 "$build_tools/zipalign$exe" -f -P 16 4 "$work_dir/base.apk" "$work_dir/aligned.apk"
 keystore="$repo_root/Build/android-debug.keystore"

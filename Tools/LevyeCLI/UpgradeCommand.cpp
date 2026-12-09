@@ -175,6 +175,71 @@ if (!knownHost) {
   return true;
 }
 
+// Preserve line endings and customized text when adding generated blocks.
+std::string CMakeNewlines(const std::string& cmake, std::string_view block) {
+  std::string result;
+  const bool crlf = cmake.find("\r\n") != std::string::npos;
+  for (char c : block) {
+    if (crlf && c == '\n')
+      result += '\r';
+    result += c;
+  }
+  return result;
+}
+
+#if defined(_WIN32)
+bool PrepareWindowsOutput(std::string& cmake, std::string_view target, bool& changed,
+                          std::string& error) {
+  constexpr std::string_view begin = "# LEVYE_WINDOWS_MULTI_CONFIG_OUTPUT_BEGIN";
+  constexpr std::string_view end = "# LEVYE_WINDOWS_MULTI_CONFIG_OUTPUT_END";
+  const auto block = CMakeNewlines(cmake, R"(# LEVYE_WINDOWS_MULTI_CONFIG_OUTPUT_BEGIN
+if(WIN32 AND CMAKE_CONFIGURATION_TYPES)
+    include("${LEVYE_ROOT}/cmake/LevyeWindowsDesktopOutput.cmake")
+    levye_windows_desktop_output(${PROJECT_NAME} Game)
+endif()
+# LEVYE_WINDOWS_MULTI_CONFIG_OUTPUT_END)");
+  const auto existing = cmake.find(begin);
+  if (existing != std::string::npos || cmake.find(end) != std::string::npos) {
+    if (existing == std::string::npos || cmake.compare(existing, block.size(), block) != 0 ||
+        cmake.find(begin, existing + begin.size()) != std::string::npos ||
+        cmake.find(end, existing + block.size()) != std::string::npos) {
+      error = "Customized Windows output block requires manual review.";
+      return false;
+    }
+    return true;
+  }
+  const std::regex custom(R"((RUNTIME|LIBRARY|ARCHIVE|PDB)_OUTPUT_DIRECTORY_[A-Za-z0-9_]+)");
+  if (std::regex_search(cmake, custom) ||
+      cmake.find("LevyeWindowsDesktopOutput") != std::string::npos ||
+      cmake.find("levye_windows_desktop_output") != std::string::npos) {
+    error = "Custom Windows output configuration requires manual migration.";
+    return false;
+  }
+  const std::regex hostOutput(
+      R"(^[ \t]*set_target_properties\s*\(\s*([A-Za-z0-9_.+-]+|\$\{PROJECT_NAME\})\s+PROPERTIES\s+RUNTIME_OUTPUT_DIRECTORY\s+"\$\{LEVYE_TARGET_DIRECTORY\}/bin"\s*\))",
+      std::regex::icase | std::regex_constants::multiline);
+  std::size_t insertion = std::string::npos;
+  for (auto it = std::sregex_iterator(cmake.begin(), cmake.end(), hostOutput);
+       it != std::sregex_iterator(); ++it) {
+    if ((*it)[1].str() != target && (*it)[1].str() != "${PROJECT_NAME}")
+      continue;
+    if (insertion != std::string::npos) {
+      error = "Multiple host output blocks require manual review.";
+      return false;
+    }
+    insertion = static_cast<std::size_t>(it->position() + it->length());
+  }
+  if (insertion == std::string::npos) {
+    error = "Custom host output block requires manual migration.";
+    return false;
+  }
+  cmake.insert(insertion, CMakeNewlines(cmake, "\n\n") + block);
+  changed = true;
+  return true;
+}
+
+#endif
+
 bool SupportsBuildLayout(std::string& cmake, std::string_view target, bool& changed,
                          std::string& error) {
   changed = false;
@@ -195,7 +260,7 @@ bool SupportsBuildLayout(std::string& cmake, std::string_view target, bool& chan
     error = "Unsupported host executable layout; expected the project target and Source/Main.cpp.";
     return false;
   }
-  constexpr std::string_view legacyLayout = R"(if(WIN32)
+  const auto legacyLayout = CMakeNewlines(cmake, R"(if(WIN32)
     set(LEVYE_TARGET_DIRECTORY "${CMAKE_SOURCE_DIR}/Targets/$<CONFIG>")
 else()
     # Preserve the existing macOS/Linux configuration and output layout.
@@ -203,8 +268,8 @@ else()
         set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
     endif()
     set(LEVYE_TARGET_DIRECTORY "${CMAKE_SOURCE_DIR}/Targets/${CMAKE_BUILD_TYPE}")
-endif())";
-  constexpr std::string_view buildNameLayout = R"(get_filename_component(
+endif())");
+  const auto buildNameLayout = CMakeNewlines(cmake, R"(get_filename_component(
     LEVYE_BUILD_NAME
     "${CMAKE_BINARY_DIR}"
     NAME
@@ -215,8 +280,8 @@ set(
     "${CMAKE_SOURCE_DIR}/Targets/${LEVYE_BUILD_NAME}"
 )
 
-set(LEVYE_TARGET_DIRECTORY "${LEVYE_OUTPUT_DIR}"))";
-  constexpr std::string_view simpleLegacyLayout = R"(if(NOT CMAKE_BUILD_TYPE)
+set(LEVYE_TARGET_DIRECTORY "${LEVYE_OUTPUT_DIR}"))");
+  const auto simpleLegacyLayout = CMakeNewlines(cmake, R"(if(NOT CMAKE_BUILD_TYPE)
     set(
         CMAKE_BUILD_TYPE
         Debug
@@ -229,7 +294,7 @@ endif()
 set(
     LEVYE_TARGET_DIRECTORY
     "${CMAKE_SOURCE_DIR}/Targets/${CMAKE_BUILD_TYPE}"
-))";
+))");
   const auto old = cmake.find(legacyLayout);
   const auto simpleOld = cmake.find(simpleLegacyLayout);
   if (old != std::string::npos && simpleOld != std::string::npos) {
@@ -250,7 +315,11 @@ set(
     error = "Unsupported output layout; expected Targets/<build directory name>.";
     return false;
   }
+#if defined(_WIN32)
+  return PrepareWindowsOutput(cmake, target, changed, error);
+#else
   return true;
+#endif
 }
 
 bool PrepareMetadata(const std::string& original, std::string& updated, std::string& name,

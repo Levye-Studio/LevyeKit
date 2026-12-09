@@ -76,9 +76,24 @@ bool ProjectCommand::Execute(const std::filesystem::path& projectDirectory,
   bool platformSupported =
       std::filesystem::is_regular_file(projectDirectory / "Source/Game.cpp") &&
       std::filesystem::is_directory(projectDirectory / project->assetDirectory);
-  for (const char* module : {"serialization", "imgui", "animation", "physics"})
-    if (manifest["modules"][module].value_or(false))
-      platformSupported = false;
+
+  std::string enabledModules;
+
+  for (const char* module : {"animation", "imgui", "physics", "serialization"}) {
+    if (!manifest["modules"][module].value_or(false))
+      continue;
+
+    platformSupported = false;
+
+    if (!enabledModules.empty())
+      enabledModules += ", ";
+
+    enabledModules += module;
+  }
+
+  if (enabledModules.empty())
+    enabledModules = "None";
+
   const bool androidSupported = platformSupported;
   const bool iosSupported = platformSupported;
   const bool webSupported = platformSupported;
@@ -151,7 +166,8 @@ bool ProjectCommand::Execute(const std::filesystem::path& projectDirectory,
             << '\n'
             << "[Levye] Supported platforms: Desktop" << (androidSupported ? ", Android" : "")
             << (iosSupported ? ", iOS" : "") << (webSupported ? ", Web" : "") << '\n'
-            << "[Levye] Configuration: Debug\n"
+            << "[Levye] Default configuration: Debug\n"
+            << "[Levye] Enabled modules: " << enabledModules << '\n'
             << "[Levye] Root: " << projectDirectory.string() << '\n';
   return true;
 }

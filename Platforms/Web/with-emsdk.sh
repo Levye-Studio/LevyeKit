@@ -5,7 +5,9 @@ version=4.0.20
 # Install individual SDK tools, not the aggregate SDK (which bundles Python).
 compiler=releases-c387d7a7e9537d0041d2c3ae71b7538cc978104e-64bit
 node=node-22.16.0-64bit
-cache="$HOME/.levye/tools/web"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cache="$(cmake -P "$script_dir/toolchain-cache.cmake")"
+[[ -n "$cache" ]] || { echo "[Levye] Cannot resolve Web cache." >&2; exit 1; }
 sdk="$cache/emsdk-$version"
 python=''
 candidates=(

@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "../ProcessArguments.hpp"
+#include "../WebToolchain.hpp"
+#include "../ConsolePath.hpp"
 
 namespace Levye {
 namespace fs = std::filesystem;
@@ -20,10 +22,6 @@ bool WebExporter::Execute(const fs::path& directory, std::string_view format) {
     std::cerr << "[Levye] Android formats cannot be used for HTML export.\n";
     return false;
   }
-#ifdef _WIN32
-  std::cerr << "[Levye] HTML export currently requires a macOS or Linux host.\n";
-  return false;
-#else
   try {
     const auto root = fs::canonical(directory);
     const auto framework = ExecutablePath::GetDirectory().parent_path().parent_path().parent_path();
@@ -91,16 +89,7 @@ bool WebExporter::Execute(const fs::path& directory, std::string_view format) {
         return false;
     }
     const auto build = root / "Build" / "WebRelease-4.0.20";
-    auto q = [](const fs::path& p) { return LevyeCLI::QuoteArgument(p.string()); };
-    const auto sdk = "bash " + q(framework / "Platforms/Web/with-emsdk.sh") + " ";
-    std::string command = sdk + "emcmake cmake -S " + q(framework / "Platforms/Web") + " -B " +
-                          q(build) + " -DCMAKE_BUILD_TYPE=Release " +
-                          q("-DLEVYE_ROOT=" + framework.string()) + " " +
-                          q("-DLEVYE_PROJECT_ROOT=" + root.string()) + " " +
-                          q("-DLEVYE_WEB_OUTPUT=" + package.string()) + " " +
-                          q("-DLEVYE_WEB_PAYLOAD=" + payload.string());
-    if (std::system(command.c_str()) != 0 ||
-        std::system((sdk + "cmake --build " + q(build) + " --config Release").c_str()) != 0)
+    if (!LevyeCLI::BuildWeb(framework, root, build, package, payload, "Release"))
       return false;
     for (const auto* name : {"index.html", "index.js", "index.wasm", "index.data"})
       if (!fs::is_regular_file(package / name))
@@ -109,9 +98,9 @@ bool WebExporter::Execute(const fs::path& directory, std::string_view format) {
     const auto archive = output / "Release.zip";
     const auto stagedZip = stage / "Release.zip";
     if (format == "zip") {
-      const auto zipCommand =
-          "cmake -E chdir " + q(package) + " cmake -E tar cf " + q(stagedZip) + " --format=zip .";
-      if (std::system(zipCommand.c_str()) != 0 || !fs::is_regular_file(stagedZip))
+      if (!LevyeCLI::RunWebTool(framework, {"cmake", "-E", "chdir", LevyeCLI::WebPath(package),
+          "cmake", "-E", "tar", "cf", LevyeCLI::WebPath(stagedZip), "--format=zip", "."}) ||
+          !fs::is_regular_file(stagedZip))
         throw std::runtime_error("ZIP creation failed.");
     }
     struct Publication {
@@ -147,14 +136,13 @@ bool WebExporter::Execute(const fs::path& directory, std::string_view format) {
       }
       throw;
     }
-    std::cout << "[Levye] HTML exported: " << dest << '\n';
+    LevyeCLI::PrintConsolePath("[Levye] HTML exported: ", dest);
     if (format == "zip")
-      std::cout << "[Levye] ZIP exported: " << archive << '\n';
+      LevyeCLI::PrintConsolePath("[Levye] ZIP exported: ", archive);
     return true;
   } catch (const std::exception& e) {
     std::cerr << "[Levye] HTML export failed: " << e.what() << '\n';
     return false;
   }
-#endif
 }
 }  // namespace Levye

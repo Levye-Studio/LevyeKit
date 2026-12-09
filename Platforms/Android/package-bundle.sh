@@ -2,6 +2,7 @@
 set -euo pipefail
 set +x
 source "$(dirname "$0")/toolchain-versions.sh"
+archive_helper="$(cd "$(dirname "$0")" && pwd)/archive.sh"
 
 if [[ $# -ne 7 ]]; then
   echo "Usage: package-bundle.sh WORK_DIR OUTPUT AAPT2 PLATFORM_JAR BUNDLETOOL KEYSTORE ALIAS" >&2
@@ -16,7 +17,7 @@ bundletool="$5"
 keystore="$6"
 alias="$7"
 
-for tool in java jarsigner zip unzip mktemp; do
+for tool in java jarsigner mktemp; do
   command -v "$tool" >/dev/null || {
     echo "Missing required tool: $tool" >&2
     exit 2
@@ -58,7 +59,7 @@ echo "[Levye] Linking Android protobuf resources..."
   --min-sdk-version "$android_min_api" \
   --target-sdk-version "$android_platform_api"
 
-unzip -q "$proto_apk" -d "$module_dir"
+"$BASH" "$archive_helper" java extract-aapt2 "$proto_apk" "$module_dir"
 
 mv "$module_dir/AndroidManifest.xml" \
    "$module_dir/manifest/AndroidManifest.xml"
@@ -67,10 +68,7 @@ cp -R "$work_dir/lib" "$module_dir/lib"
 
 echo "[Levye] Assembling Android base module..."
 
-(
-  cd "$module_dir"
-  zip -q -r "$module_zip" .
-)
+"$BASH" "$archive_helper" java pack "$module_zip" "$module_dir"
 
 bundle_config="$bundle_dir/BundleConfig.json"
 

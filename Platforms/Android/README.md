@@ -6,16 +6,36 @@ NativeActivity backend on Android, links the existing game callbacks into
 
 ## Toolchain setup
 
-Install CMake 3.20+, Ninja, Bash, `zip`, and `unzip`. Automatic downloads also use
-`curl`. Use Git Bash and native Windows CMake and Ninja on Windows. Google host
-binaries target x86-64 Linux and Windows, and Intel and Apple silicon macOS.
+Install CMake 3.20+, Ninja, and Bash. Automatic downloads also use `curl`.
+On native Windows, install Git for Windows (including Git Bash and curl), native
+CMake and Ninja, and a supported C++ compiler for the Levye CLI. Android builds
+use the provisioned NDK compiler and Ninja regardless of the desktop compiler.
+WSL, MSYS2, Python, and separate ZIP/Unzip utilities are not required. Archive
+operations use CMake during JDK bootstrap and the resolved JDK during packaging.
+Google host binaries target x86-64 Linux and Windows, and Intel and Apple silicon macOS.
 On Apple silicon, install Rosetta if a pinned SDK tool requires it.
+
+On Windows, the CLI discovers Git Bash through PATH, Git executable locations,
+Git for Windows installation metadata, and standard installation directories.
+It invokes Bash by absolute path and keeps nested provisioning commands in that
+native environment without changing your permanent PATH. For a custom installation,
+set `LEVYE_BASH` to the absolute path of its `bin/bash.exe` or `usr/bin/bash.exe`.
+The override must identify a working Git for Windows installation; WSL aliases
+are rejected. If Levye reports that compatible Git Bash was not found, install
+Git for Windows or correct this override. macOS and Linux continue using Bash
+from PATH.
+
+Some third-party JDK 17 tools on Windows still decode command-line arguments
+using the system code page. If such a tool reports corrupted non-ASCII paths,
+use project, SDK, and signing-key paths representable in that code page. Levye's
+Bash launcher and archive helper preserve Unicode paths.
 
 The first Android build, run, or export checks for a compatible JDK and SDK.
 Confirm the proposed installation, then review and accept any required licenses
 in Google's SDK Manager. Levye continues the command after setup. Project
 creation leaves the toolchain untouched, and Android Studio, Gradle, and the
-emulator are optional.
+emulator are optional. Java, SDK, and NDK environment variables do not need to be
+set when using automatic provisioning. Setup does not require administrator privileges.
 [Google SDK Manager documentation](https://developer.android.com/tools/sdkmanager)
 
 Levye installs missing tools into `~/.cache/levye/tools/android`, or
@@ -196,7 +216,7 @@ bundletool at `~/.levye/tools/android/bundletool.jar` can also be reused.
 `LEVYE_ANDROID_BUNDLETOOL` overrides the JAR path; an invalid explicit path
 fails without downloading a replacement. Custom JARs are the developer's
 responsibility. `LEVYE_ANDROID_BUNDLE_AAPT2` optionally overrides the AAPT2
-used for protobuf resources; the tested default is the SDK build-tools AAPT2.
+used for protobuf resources; the default is the SDK build-tools AAPT2.
 APK-only exports do not need bundletool. The AAB packager assembles protobuf
 resources and native libraries, signs with `jarsigner`, validates with
 bundletool and verifies the JAR signature before publication.
@@ -225,10 +245,7 @@ these APKs may not update an existing production-signed installation. For Google
 Play distribution, upload the signed AAB and configure Play App Signing. An
 upload key and the app signing key used by Google Play can be different.
 
-Static 16 KiB ELF and generated split-APK ZIP alignment checks have passed on
-macOS. Actual 16 KiB device runtime, Google Play acceptance, and Android export
-on Linux and Windows hosts have not yet been verified. Java deprecation and
-self-signed certificate warnings were non-blocking with the tested toolchain.
+The bundle requests 16 KiB ZIP alignment for native libraries. Distribution also requires compatible ELF segment alignment and device support. Google Play acceptance depends on the application and its current distribution requirements.
 
 ## Project configuration and runtime
 
@@ -267,14 +284,13 @@ module rather than dropping it. Desktop `levye new --with` and `levye add`
 continue to work. A generated project uses its existing `Source/Game.cpp` and
 any sources listed in `Source/CMakeLists.txt`; no Android gameplay copy is made.
 
-Packages target `arm64-v8a` and require Android 10 (API 29) or later.
+Packages target `arm64-v8a`, use OpenGL ES 3.0, and require Android 10 (API 29) or later.
 The packaging script signs and checks the APK and aligns its libraries and ZIP
 entries for 16 KiB pages.
 Enable USB debugging and authorize your computer for a physical device, or
 start an emulator with compatible ARM64 support. Set `ANDROID_SERIAL` if more
 than one compatible device is connected. Check connections with `adb devices`.
-For background/resume testing, press Home and reopen the app. For platform
-diagnostics, inspect `adb logcat`.
+For platform diagnostics, inspect `adb logcat`.
 Portrait and landscape layouts use the shared display viewport; the generated
 Android logical resolution is 720x1280. Set `[display].orientation = "landscape"`
 and choose a landscape logical size to lock the activity. Android builds reject

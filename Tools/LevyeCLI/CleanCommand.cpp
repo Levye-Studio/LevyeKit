@@ -4,17 +4,81 @@
 #include <iostream>
 #include <string>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 
+#ifdef _WIN32
+
+bool PrepareWindowsRemoval(const std::filesystem::path& path) {
+  namespace fs = std::filesystem;
+
+  const DWORD attributes = GetFileAttributesW(path.c_str());
+
+  if (attributes == INVALID_FILE_ATTRIBUTES) {
+    const DWORD error = GetLastError();
+
+    return error == ERROR_FILE_NOT_FOUND ||
+           error == ERROR_PATH_NOT_FOUND;
+  }
+
+  // Never traverse or modify reparse points, including junctions.
+  if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+    return true;
+
+  if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+    std::error_code error;
+    fs::directory_iterator iterator(path, error);
+    const fs::directory_iterator end;
+
+    while (!error && iterator != end) {
+      if (!PrepareWindowsRemoval(iterator->path()))
+        return false;
+
+      iterator.increment(error);
+    }
+
+    if (error)
+      return false;
+  }
+
+  if (attributes & FILE_ATTRIBUTE_READONLY) {
+    DWORD updated = attributes & ~FILE_ATTRIBUTE_READONLY;
+
+    if (updated == 0)
+      updated = FILE_ATTRIBUTE_NORMAL;
+
+    if (!SetFileAttributesW(path.c_str(), updated))
+      return false;
+  }
+
+  return true;
+}
+
+#endif
+
 bool RemoveDirectory(const std::filesystem::path& path) {
+#ifdef _WIN32
+  if (!PrepareWindowsRemoval(path)) {
+    std::cerr << "[Levye] Failed to prepare "
+              << path << " for removal.\n";
+
+    return false;
+  }
+#endif
+
   std::error_code error;
 
-  // remove_all also succeeds for a missing directory. Use its error_code
-  // overload so locked DLLs and inaccessible paths produce a CLI diagnostic.
   std::filesystem::remove_all(path, error);
 
   if (error) {
-    std::cerr << "[Levye] Failed to remove " << path << ": " << error.message() << '\n';
+    std::cerr << "[Levye] Failed to remove "
+              << path << ": " << error.message() << '\n';
 
     return false;
   }

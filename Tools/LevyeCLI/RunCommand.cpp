@@ -1,4 +1,5 @@
 #include "RunCommand.hpp"
+#include <Levye/Platform/ExecutablePath.hpp>
 
 #include <Levye/Project/ProjectLoader.hpp>
 #include <array>
@@ -16,6 +17,7 @@
 #include "BuildCommand.hpp"
 #include "ProcessArguments.hpp"
 #include "WebBuild.hpp"
+#include "WebToolchain.hpp"
 
 namespace {
 
@@ -62,16 +64,17 @@ bool RunCommand::Execute(const std::filesystem::path& projectDirectory,
   platform = ResolveProjectPlatform(platform, project->defaultPlatform);
 
   if (platform == ProjectPlatform::Web) {
-#if defined(_WIN32)
-    std::cerr << "[Levye] Web runs currently require macOS or Linux.\n";
-    return false;
-#else
     const auto output = WebBuild::Output(projectDirectory, configuration);
     if (!std::filesystem::is_regular_file(output / "index.html")) {
       std::cerr << "[Levye] Web build not found. Run 'levye build --html' first.\n";
       return false;
     }
     const auto url = "http://localhost:" + std::to_string(port) + "/";
+#if defined(_WIN32)
+    const auto framework = ExecutablePath::GetDirectory().parent_path().parent_path().parent_path();
+    return LevyeCLI::RunWebTool(framework, {"python", LevyeCLI::WebPath((framework / "Platforms/Web/serve-windows.py")),
+        LevyeCLI::WebPath(output), std::to_string(port)});
+#else
     // Start the HTTP server first; open the browser after it is listening.
     // A child shell launches the browser after a short delay; the server remains
     // attached to this terminal so Ctrl+C stops it.
@@ -215,11 +218,11 @@ bool RunCommand::Execute(const std::filesystem::path& projectDirectory,
     const auto framework = ExecutablePath::GetDirectory()
                                .parent_path().parent_path().parent_path();
     const std::string command =
-        LevyeCLI::AndroidToolchainCommand("adb") + "bash " +
-        LevyeCLI::QuoteArgument((framework / "Platforms/Android/run-project.sh").string()) + " " +
-        LevyeCLI::QuoteArgument(apk.string()) + " " +
+        LevyeCLI::AndroidToolchainArguments("adb") + "bash " +
+        LevyeCLI::QuoteArgument(LevyeCLI::BashPath(framework / "Platforms/Android/run-project.sh")) + " " +
+        LevyeCLI::QuoteArgument(LevyeCLI::BashPath(apk)) + " " +
         LevyeCLI::QuoteArgument(androidProject->androidPackage);
-    return std::system(command.c_str()) == 0;
+    return LevyeCLI::RunBash(command) == 0;
   }
 
   // Desktop execution remains unchanged.

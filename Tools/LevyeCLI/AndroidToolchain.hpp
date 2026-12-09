@@ -4,15 +4,16 @@
 #include <string>
 #include <string_view>
 
-#include "ProcessArguments.hpp"
+#include "BashProcess.hpp"
 
 namespace LevyeCLI {
 
-inline std::string AndroidToolchainCommand(std::string_view mode) {
+/** @brief Builds arguments for the Android provisioning wrapper passed to RunBash. */
+inline std::string AndroidToolchainArguments(std::string_view mode) {
   const auto framework = Levye::ExecutablePath::GetDirectory()
                              .parent_path().parent_path().parent_path();
   const auto script = framework / "Platforms/Android/with-android.sh";
-  return "bash " + QuoteArgument(script.string()) + " " + QuoteArgument(std::string(mode)) + " ";
+  return QuoteArgument(BashPath(script)) + " " + QuoteArgument(std::string(mode)) + " ";
 }
 
 }  // namespace LevyeCLI

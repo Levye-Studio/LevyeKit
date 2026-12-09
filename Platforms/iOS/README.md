@@ -76,8 +76,9 @@ cmake -S . -B Build/device -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
 open Build/device/LevyeIOSExport.xcodeproj
 ```
 
-Use these commands from an exported source directory. Device building and
-signing have not been verified here.
+Use these commands from an exported source directory. Physical-device deployment
+is outside the CLI simulator workflow and requires device-specific Xcode configuration
+and signing.
 
 If `levye run --ios` reports no simulator, install a runtime in Xcode and check
 `xcrun simctl list devices available`. If configuration fails, verify the

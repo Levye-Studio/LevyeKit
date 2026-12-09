@@ -129,9 +129,9 @@ bool GenerateKeystore(const fs::path& keystore, const std::string& alias,
       " -keysize 3072"
       " -validity 10000"
       " -keystore " +
-      LevyeCLI::QuoteArgument(staged.string()) + " -alias " + LevyeCLI::QuoteArgument(alias);
+      LevyeCLI::QuoteArgument(LevyeCLI::BashPath(staged)) + " -alias " + LevyeCLI::QuoteArgument(alias);
 
-  const bool success = std::system(command.c_str()) == 0;
+  const bool success = LevyeCLI::RunBash(command) == 0;
 
 #ifndef _WIN32
   umask(previousMask);
@@ -159,10 +159,10 @@ bool GenerateKeystore(const fs::path& keystore, const std::string& alias,
 bool VerifyKeystore(const fs::path& keystore, const std::string& alias,
                     const std::string& toolchainCommand) {
   const std::string command = toolchainCommand + "keytool -list -keystore " +
-                              LevyeCLI::QuoteArgument(keystore.string()) + " -alias " +
+                              LevyeCLI::QuoteArgument(LevyeCLI::BashPath(keystore)) + " -alias " +
                               LevyeCLI::QuoteArgument(alias);
 
-  if (std::system(command.c_str()) != 0) {
+  if (LevyeCLI::RunBash(command) != 0) {
     std::cerr << "[Levye] Cannot verify keystore alias.\n";
     return false;
   }
@@ -182,6 +182,9 @@ bool SaveConfiguration(const fs::path& projectDirectory, const fs::path& keystor
   std::string content{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
   if (input.bad())
     return false;
+
+  // Windows may prevent renaming the manifest while its read handle is open.
+  input.close();
 
   toml::table manifest;
   try {
@@ -385,7 +388,7 @@ bool AndroidSigning::EnsureConfigured(const fs::path& projectDirectory, std::str
     return false;
   }
 
-  const auto toolchainCommand = LevyeCLI::AndroidToolchainCommand(format);
+  const auto toolchainCommand = LevyeCLI::AndroidToolchainArguments(format);
   if (*choice == "1") {
     std::cout << "[Levye] Generating production keystore...\n" << std::flush;
 

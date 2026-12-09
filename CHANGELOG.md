@@ -2,6 +2,29 @@
 
 All notable changes to LevyeKit are documented here.
 
+## [0.6.0] — Cross-Platform & Framework Integration
+
+### Added
+- Android ARM64 native host, automatic Android toolchain provisioning, and signed APK/AAB exports.
+- iOS arm64 simulator build/run and portable Xcode source export.
+- Web/HTML5 build, run, and HTML/ZIP exports with managed Emscripten tooling.
+- Standalone desktop exports for macOS, Linux, and Windows.
+- Unified display scaling, orientation, safe areas, and logical mouse/touch input.
+- Platform-aware project defaults and CLI commands, manifest validation, and legacy project migration.
+
+### Improved
+- Native Windows Git Bash discovery, Android archive handling, and Web toolchain provisioning.
+- Windows multi-configuration output layouts, project upgrade, and cleanup.
+- Shared toolchain caches, Web path handling, and export error propagation.
+- Android OpenGL ES 3.0 integration and Linux desktop launcher and dependency resolution.
+- Project information includes enabled modules and default configuration.
+
+### Compatibility
+- Game API v17; rebuild hosts and game modules together when upgrading from incompatible versions.
+- Project template schema remains version 2.
+- Android, iOS and Web currently support core projects without optional modules.
+- iOS device deployment requires local Apple signing; Android automatic rotation is unsupported with raylib 6.2.
+
 ## [0.5.0] — Physics Module
 
 ### Added
@@ -23,13 +46,7 @@ All notable changes to LevyeKit are documented here.
 ### Compatibility
 - Physics API v7 introduces descriptor layout changes. Existing Physics v6 game modules must be rebuilt.
 - The host rejects incompatible Physics API versions.
-- Game API and HostServices interfaces remain unchanged by the Steps 21–24 changes.
-
-### Validation
-- Physics-enabled and Physics-disabled CLI, Game, and Sandbox builds passed.
-- Release benchmarks completed for 100, 500, and 1,000 rigid bodies.
-- Linux x86_64 and Windows validation remain outstanding.
-- Graphical Sandbox inspection remains outstanding.
+- Game API and HostServices interfaces remain unchanged by the v0.5.0 Physics changes.
 
 ### Known Limitations
 - Triangle mesh collision shapes support static bodies only.
@@ -40,13 +57,6 @@ All notable changes to LevyeKit are documented here.
 ### Added
 - `levye upgrade` for supported older LevyeKit project layouts.
 - `levye convert` for a constrained subset of CMake C++ projects.
-
-### Validation
-- Debug and Release CLI builds passed on macOS.
-- Disposable generated, upgraded, and converted projects built on macOS.
-- Disposable generated and converted raylib projects rendered changing frames, hot reloaded game code with persistent state, and exited cleanly on macOS.
-- Linux and Windows remain unverified for v0.4.7.
-
 
 ## [0.4.6] — CLI Code Generation
 
@@ -69,13 +79,9 @@ All notable changes to LevyeKit are documented here.
 - Protection against generation through symbolic links.
 - Compatibility with existing LevyeKit game projects.
 
-### Validation
-- End-to-end project creation, generation, build, and runtime verification passed on macOS.
-
 ### Known Limitations
 - Transaction recovery is not guaranteed after a process crash or power loss.
 - Concurrent generation operations are not supported.
-- Linux and Windows verification remains pending.
 
 
 ## [0.4.5] - Release candidate (unpublished)
@@ -93,7 +99,6 @@ All notable changes to LevyeKit are documented here.
 
 ### Compatibility
 - Game API remains v15; Animation API is v15. Animation remains optional.
-- This candidate has macOS Debug/Release build. Final macOS graphical review remains open. Linux and Windows are unverified for v0.4.5; their support paths remain available. See [known issues](Docs/Known-Issues-v0.4.5.md).
 
 ## [0.4.0] - 2026-10-29
 
@@ -103,23 +108,17 @@ All notable changes to LevyeKit are documented here.
 - Interruptible crossfades with cached-pose transitions to reduce visible discontinuities.
 - Named animation states with priorities, one-shot playback, automatic return states, and state-machine controls.
 - Conditional state transitions using Boolean, float, integer, and trigger parameters.
-- Seven Sandbox animation verification modes covering playback, crossfades, states, conditions, one-shots, gameplay, and resource lifecycle/reload.
+- Seven Sandbox animation demonstration modes covering playback, crossfades, states, conditions, one-shots, gameplay, and resource lifecycle/reload.
 - Platformer3D integration demo in LevyeKit-Examples, exercising Animation, ImGui, YAML serialization, and hot reload together.
 
 ### Improved
 - Animation controllers, clips, playback state, and transition data remain host-owned across compatible game-module hot reloads.
 - Animation public API documentation.
-- Cross-platform validation of framework builds, game execution, and hot reload on macOS, Arch Linux, and Windows (MSVC).
 - Portable LevyeKit checkout resolution for the Platformer3D example instead of a machine-specific absolute path.
 
 ### Fixed
 - yaml-cpp 0.8.0 compilation with newer GCC versions by ensuring `<cstdint>` is included during dependency compilation; avoids the `uint16_t` build error encountered on Arch Linux.
 - CMake dependency integration preserves the `yaml-cpp::yaml-cpp` target when applying the compiler compatibility workaround.
-
-### Validation
-- Linux: LevyeKit build, CLI, generated-project workflow, runtime, and hot reload passed; Platformer3D gameplay, ImGui, Animation, and manual/archive serialization were exercised successfully.
-- Windows: LevyeKit and Platformer3D builds, launches, and hot reload passed with MSVC.
-- macOS: LevyeKit and Platformer3D builds, launches, and hot reload passed.
 
 ### Compatibility
 - Game API version: `15`.

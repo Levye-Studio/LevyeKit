@@ -254,14 +254,14 @@ bool BuildCommand::Execute(const std::filesystem::path& projectDirectory,
 
       const auto script = frameworkRoot / "Platforms/Android/package-project.sh";
 
-      std::string command = LevyeCLI::AndroidToolchainCommand(androidFormat) +
-                            "bash " + LevyeCLI::QuoteArgument(script.string());
+      std::string command = LevyeCLI::AndroidToolchainArguments(androidFormat) +
+                            "bash " + LevyeCLI::QuoteArgument(LevyeCLI::BashPath(script));
 
       const auto addArgument = [&](const std::string& value) {
         command += " " + LevyeCLI::QuoteArgument(value);
       };
 
-      addArgument(projectDirectory.string());
+      addArgument(LevyeCLI::BashPath(projectDirectory));
       addArgument(configurationName);
       addArgument(project->target);
       addArgument(project->androidPackage);
@@ -276,14 +276,14 @@ bool BuildCommand::Execute(const std::filesystem::path& projectDirectory,
 
       if (productionSign) {
         command += " --sign";
-        addArgument(signingKeystore.string());
+        addArgument(LevyeCLI::BashPath(signingKeystore));
         addArgument(project->androidSigningAlias);
       }
 
       command += " --format";
       addArgument(std::string(androidFormat));
 
-      return std::system(command.c_str()) == 0;
+      return LevyeCLI::RunBash(command) == 0;
     }
   }
 

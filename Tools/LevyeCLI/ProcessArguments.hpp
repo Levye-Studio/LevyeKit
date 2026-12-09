@@ -1,8 +1,43 @@
 #pragma once
 
 #include <string>
+#include <filesystem>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <limits>
+#include <stdexcept>
+#endif
 
 namespace LevyeCLI {
+
+inline std::string WebPath(const std::filesystem::path& path) {
+#ifdef _WIN32
+  const auto value = path.generic_u8string();
+  return {value.begin(), value.end()};
+#else
+  return path.generic_string();
+#endif
+}
+
+#ifdef _WIN32
+inline std::wstring NativeWide(const std::string& text) {
+  if (text.empty()) return {};
+  if (text.size() > static_cast<size_t>((std::numeric_limits<int>::max)()) ||
+      text.find('\0') != std::string::npos)
+    throw std::runtime_error("Invalid native process argument length or embedded NUL.");
+  const int length = static_cast<int>(text.size());
+  const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
+  if (!size) throw std::runtime_error("Invalid UTF-8 native process argument.");
+  std::wstring result(size, L'\0');
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, result.data(), size))
+    throw std::runtime_error("Native process argument conversion failed.");
+  return result;
+}
+#endif
+
 
 /** @brief Quotes one argument for the platform shell used by std::system().
  * @param value Argument to quote.

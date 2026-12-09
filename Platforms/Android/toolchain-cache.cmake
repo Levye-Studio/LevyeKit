@@ -45,7 +45,15 @@ if(NOT lock_result STREQUAL "0")
     message(FATAL_ERROR "Cannot lock Android toolchain cache ${android_cache}: ${lock_result}")
 endif()
 
-find_program(bash_executable bash REQUIRED)
+if(CMAKE_HOST_WIN32)
+    # Set by the active Git Bash wrapper; do not rediscover a WindowsApps/WSL alias.
+    set(bash_executable "$ENV{LEVYE_NATIVE_BASH}")
+    if(NOT IS_ABSOLUTE "${bash_executable}" OR NOT EXISTS "${bash_executable}")
+        message(FATAL_ERROR "Run Android setup through levye or native Git Bash.")
+    endif()
+else()
+    find_program(bash_executable bash REQUIRED)
+endif()
 execute_process(
     COMMAND "${bash_executable}" "${CMAKE_CURRENT_LIST_DIR}/with-android.sh"
             install "${install_mode}"

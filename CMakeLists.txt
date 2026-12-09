@@ -76,7 +76,7 @@ set_property(
 
 project(
     LevyeKit
-    VERSION 0.5.0
+    VERSION 0.6.0
     LANGUAGES CXX
 )
 
@@ -157,12 +157,23 @@ if((EMSCRIPTEN OR LEVYE_WITH_IOS) AND DEFINED LEVYE_PROJECT_ROOT)
     set(LEVYE_OUTPUT_DIR "${LEVYE_PROJECT_ROOT}/Targets/${LEVYE_BUILD_NAME}")
 endif()
 
+if(WIN32 AND CMAKE_CONFIGURATION_TYPES AND NOT LEVYE_WITH_ANDROID
+   AND NOT LEVYE_WITH_IOS AND NOT EMSCRIPTEN)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LevyeWindowsDesktopOutput.cmake")
+    levye_windows_output_root(LEVYE_OUTPUT_DIR "${LEVYE_OUTPUT_DIR}")
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${LEVYE_OUTPUT_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${LEVYE_OUTPUT_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${LEVYE_OUTPUT_DIR}/lib")
 
 # Multi-config generators otherwise append /Debug, /Release, etc.
-foreach(LEVYE_CONFIG Debug Release RelWithDebInfo MinSizeRel)
+set(LEVYE_OUTPUT_CONFIGS Debug Release RelWithDebInfo MinSizeRel)
+if(WIN32 AND CMAKE_CONFIGURATION_TYPES)
+    list(APPEND LEVYE_OUTPUT_CONFIGS ${CMAKE_CONFIGURATION_TYPES})
+    list(REMOVE_DUPLICATES LEVYE_OUTPUT_CONFIGS)
+endif()
+foreach(LEVYE_CONFIG IN LISTS LEVYE_OUTPUT_CONFIGS)
     string(TOUPPER "${LEVYE_CONFIG}" LEVYE_CONFIG_UPPER)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${LEVYE_CONFIG_UPPER} "${LEVYE_OUTPUT_DIR}/bin")
     set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_${LEVYE_CONFIG_UPPER} "${LEVYE_OUTPUT_DIR}/lib")
@@ -871,12 +882,17 @@ add_executable(
     Levye/Platform/ExecutablePath.cpp
 
     Tools/LevyeCLI/ExportCommand.cpp
-    Tools/LevyeCLI/Export/IOSExporter.cpp
     Tools/LevyeCLI/Export/AndroidExporter.cpp
     Tools/LevyeCLI/Export/DesktopExporter.cpp
     Tools/LevyeCLI/Export/WebExporter.cpp
     Tools/LevyeCLI/Export/AndroidSigning.cpp
 )
+
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    target_sources(levye PRIVATE
+        Tools/LevyeCLI/Export/IOSExporter.cpp
+    )
+endif()
 
 set_target_properties(
     levye

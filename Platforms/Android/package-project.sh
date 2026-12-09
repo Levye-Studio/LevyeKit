@@ -123,7 +123,7 @@ sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 build_tools="${ANDROID_BUILD_TOOLS:-$sdk_root/build-tools/$android_build_tools_version}"
 platform_jar="${ANDROID_PLATFORM_JAR:-$sdk_root/platforms/android-$android_platform_api/android.jar}"
 ndk_root="${ANDROID_NDK_HOME:-$sdk_root/ndk/$android_ndk_version}"
-for tool in cmake ninja zip keytool java bash; do
+for tool in cmake ninja keytool java bash; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
 done
 for tool in "$build_tools/aapt2$exe" "$build_tools/zipalign$exe" "$build_tools/lib/apksigner.jar" \
@@ -135,7 +135,7 @@ bundletool=""
 
 if [[ "$package_format" != apk ]]; then
   bundletool="$(
-    bash "$framework_root/Platforms/Android/ensure-bundletool.sh"
+    "$BASH" "$framework_root/Platforms/Android/ensure-bundletool.sh"
   )"
 fi
 
@@ -275,7 +275,7 @@ if [[ "$package_format" != apk ]]; then
 
   LEVYE_ANDROID_STORE_PASSWORD="$store_password" \
   LEVYE_ANDROID_KEY_PASSWORD="$key_password" \
-    bash "$framework_root/Platforms/Android/package-bundle.sh" \
+    "$BASH" "$framework_root/Platforms/Android/package-bundle.sh" \
       "$work_dir" \
       "$output_dir/bin/$target.aab" \
       "$bundle_aapt2" \
@@ -295,7 +295,7 @@ fi
   -I "$platform_jar" --min-sdk-version "$android_min_api" --target-sdk-version "$android_platform_api"
 (
   cd "$work_dir"
-  zip -q -0 base.apk lib/arm64-v8a/libmain.so lib/arm64-v8a/libraylib.so
+  "$BASH" "$framework_root/Platforms/Android/archive.sh" java store base.apk lib/arm64-v8a/libmain.so lib/arm64-v8a/libraylib.so
 )
 "$build_tools/zipalign$exe" -f -P 16 4 "$work_dir/base.apk" "$work_dir/aligned.apk"
 if "$production_sign"; then

@@ -81,13 +81,9 @@ Kinematic platforms advance before the virtual character's fixed step. While gro
 
 **Current limitations:** virtual characters do not collide with one another; they ignore sensors; and only the Y component of world gravity accelerates characters. A character's movement is evaluated at the fixed timestep, so changing platform velocity between ticks can affect the result.
 
-## Sandbox verification
+## Sandbox demonstrations
 
-Build with Physics enabled, then launch the Sandbox executable produced by your build. For the existing Physics build used during v0.5.0 validation:
-
-```sh
-./Targets/build-physics/bin/Sandbox
-```
+Build with Physics enabled, then launch the Sandbox executable produced by your build. Select the Physics scene to explore the controls below.
 
 In the Physics scene:
 
@@ -105,7 +101,7 @@ In the Physics scene:
 | `.` | Advance one fixed step while paused |
 | `B` | Toggle contact/support debug markers |
 
-The character course includes a wall, low step, steep slope, and raised moving platform. To inspect platform stability, switch to character mode, reset, release movement keys, and wait until grounded on the platform. Observe at least ten platform reversals; the idle-drift diagnostic resets after movement, loss of support, or character reset.
+The character course includes a wall, low step, steep slope, and raised moving platform. To inspect platform stability, switch to character mode, reset, release movement keys, and wait until grounded on the platform. The idle-drift diagnostic resets after movement, loss of support, or character reset.
 
 The HUD displays world counters and step timing. Debug drawing is performed by Sandbox, not from inside Jolt simulation callbacks.
 
@@ -115,9 +111,7 @@ The Physics callback ABI is `PHYSICS_API_VERSION` **7**, separate from the Levye
 
 Retain only valid Physics handles in persistent game state. The host owns the underlying objects and retains them across compatible reloads. Destroy characters, constraints, bodies, and worlds as appropriate during final shutdown. If the layout of the game's own persistent `GameState` changes, restart the application instead of relying on hot reload.
 
-## Validation and known limitations
-
-The LevyeKit library and Physics Sandbox built successfully, and the graphical Sandbox was manually checked. Linux x86_64 and Windows have **not** been validated for this release.
+## Known limitations
 
 Additional restrictions to account for when designing gameplay:
 

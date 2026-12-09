@@ -23,7 +23,7 @@ case "$mode" in
   aab|all) need_java=true; need_sdk=true; need_adb=true; need_bundletool=true ;;
   java) need_java=true ;;
   adb) need_adb=true ;;
-  bundletool) need_bundletool=true ;;
+  bundletool) need_java=true; need_bundletool=true ;;
   *) fail "Unknown Android toolchain mode: $mode" ;;
 esac
 
@@ -31,6 +31,12 @@ host="$(uname -s)"
 arch="$(uname -m)"
 exe=''
 case "$host" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; esac
+
+# Preserve the native shell through CMake's provisioning subprocess and nested scripts.
+if [[ -n "$exe" ]]; then
+  export LEVYE_NATIVE_BASH="$(cygpath -am "$BASH")"
+  export PATH="$(dirname "$BASH"):$PATH"
+fi
 
 absolute_path() {
   if [[ -n "$exe" ]]; then
@@ -44,11 +50,7 @@ absolute_path() {
 
 command -v cmake >/dev/null || fail 'Install CMake to resolve the Android toolchain.'
 if "$need_sdk"; then
-  for tool in ninja zip unzip; do
-    command -v "$tool" >/dev/null || fail "Install $tool to build Android packages."
-  done
-elif "$need_bundletool" && ! command -v unzip >/dev/null; then
-  fail 'Install unzip to validate bundletool archives.'
+  command -v ninja >/dev/null || fail 'Install Ninja to build Android packages.'
 fi
 cache="$(cmake -P "$script_dir/toolchain-cache.cmake" | tr -d '\r')" ||
   fail 'Cannot resolve the Android toolchain cache. Check CMake and LEVYE_DEPENDENCY_CACHE.'
@@ -118,7 +120,8 @@ property() {
 }
 
 jar_works() {
-  [[ -s "$1" ]] && unzip -tqq "$1" >/dev/null 2>&1
+  [[ -n "$java_home" && -s "$1" ]] &&
+    "$BASH" "$script_dir/archive.sh" "$java_home/bin/java$exe" validate "$1" >/dev/null 2>&1
 }
 
 platform_works() {
@@ -224,7 +227,7 @@ resolve() {
     if [[ -z "$ndk_root" ]]; then packages+=("$ndk_package"); fi
   fi
   if "$need_bundletool"; then
-    if [[ -n "${LEVYE_ANDROID_BUNDLETOOL:-}" ]]; then
+    if [[ -n "${LEVYE_ANDROID_BUNDLETOOL:-}" && -n "$java_home" ]]; then
       jar_works "$LEVYE_ANDROID_BUNDLETOOL" ||
         fail "Invalid LEVYE_ANDROID_BUNDLETOOL JAR: $LEVYE_ANDROID_BUNDLETOOL"
       bundletool="$(absolute_path "$LEVYE_ANDROID_BUNDLETOOL")"
@@ -352,12 +355,15 @@ install_cmdline_tools() {
 }
 
 install_packages() {
-  command -v unzip >/dev/null || fail 'Install unzip to validate Android SDK packages.'
   local root candidate manager='' package relative fresh="$stage/sdk" licenses record
   use_java
   mkdir -p "$fresh/licenses" "$stage/android-user"
   # SDK Manager owns package downloads, repository checksum verification and licenses.
-  local -a manager_command=(env "ANDROID_HOME=$fresh" "ANDROID_SDK_ROOT=$fresh"
+  # SDK package identifiers contain semicolons. These Java arguments already use
+  # native absolute paths on Windows, so exclude conversion for this process only.
+  local -a native_arguments=()
+  if [[ -n "$exe" ]]; then native_arguments+=("MSYS2_ARG_CONV_EXCL=*"); fi
+  local -a manager_command=(env "${native_arguments[@]}" "ANDROID_HOME=$fresh" "ANDROID_SDK_ROOT=$fresh"
                             "ANDROID_USER_HOME=$stage/android-user"
                             java)
   managed_cmdline="$managed_sdk/cmdline-tools/$android_cmdline_build"
@@ -489,7 +495,7 @@ provision() {
   rm -rf "$stage"
   mkdir "$stage"
   trap 'rm -rf "$stage"' EXIT
-  if "$java_required" && [[ -z "$java_home" ]]; then install_java; fi
+  if "$java_required" && [[ -z "$java_home" ]]; then install_java; resolve; fi
   if [[ ${#packages[@]} -gt 0 ]]; then install_packages; fi
   if "$need_bundletool" && [[ -z "$bundletool" ]]; then
     log "Downloading bundletool $android_bundletool_version..."

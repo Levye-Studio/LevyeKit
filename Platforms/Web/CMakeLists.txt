@@ -11,6 +11,24 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(LEVYE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(LEVYE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
+foreach(path_var IN ITEMS LEVYE_ROOT LEVYE_PROJECT_ROOT LEVYE_WEB_OUTPUT LEVYE_WEB_PAYLOAD)
+    file(TO_CMAKE_PATH "${${path_var}}" ${path_var})
+endforeach()
+
+# Keep compiler and linker arguments out of cmd.exe on Windows.
+if(CMAKE_HOST_WIN32 AND CMAKE_GENERATOR STREQUAL "Ninja")
+    set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
+    # Ninja can launch python.exe directly without interpreting shell metacharacters.
+    file(TO_CMAKE_PATH "$ENV{EMSDK_PYTHON}" levye_web_python)
+    if(NOT EXISTS "${levye_web_python}")
+        message(FATAL_ERROR "Managed Emscripten Python is missing.")
+    endif()
+    set(CMAKE_C_COMPILER "${levye_web_python}")
+    set(CMAKE_C_COMPILER_ARG1 "-E -X utf8 \"${CMAKE_CURRENT_SOURCE_DIR}/windows-emcc.py\" \"${EMSCRIPTEN_ROOT_PATH}/emcc.py\"")
+    set(CMAKE_CXX_COMPILER "${levye_web_python}")
+    set(CMAKE_CXX_COMPILER_ARG1 "-E -X utf8 \"${CMAKE_CURRENT_SOURCE_DIR}/windows-emcc.py\" \"${EMSCRIPTEN_ROOT_PATH}/em++.py\"")
+endif()
+
 add_subdirectory("${LEVYE_ROOT}" framework)
 
 set(LEVYE_GAME_SOURCES "${LEVYE_PROJECT_ROOT}/Source/Game.cpp")

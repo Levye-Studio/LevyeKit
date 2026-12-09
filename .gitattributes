@@ -1,0 +1,6 @@
+# Keep cross-platform scripts and build configuration files portable.
+*.sh text eol=lf
+*.ps1 text eol=lf
+*.py text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
