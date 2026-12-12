@@ -601,13 +601,13 @@ if(LEVYE_WITH_IMGUI)
     FetchContent_Declare(
         imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG master
+        GIT_TAG 1ddd7ee13d12cf2663ca175141e38398fab39711 # v1.93.1
     )
 
     FetchContent_Declare(
         rlimgui
         GIT_REPOSITORY https://github.com/raylib-extras/rlImGui.git
-        GIT_TAG main
+        GIT_TAG 5c17e70e98ae9f50ca94bdcad0e3b3536b46a203
     )
 
     FetchContent_MakeAvailable(imgui rlimgui)

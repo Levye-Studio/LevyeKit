@@ -1,15 +1,43 @@
 #include "ImGuiService.hpp"
 
+#include <cmath>
+#include <imgui.h>
+#include <raylib.h>
 #include <rlImGui.h>
 
 namespace Levye {
+
+namespace {
+
+// Preserve rlImGui's default font sizing while avoiding automatic font selection.
+void LoadDefaultFonts() {
+  ImFontConfig config{};
+  config.SizePixels = 13.0f;
+#if !defined(__APPLE__)
+#if defined(__EMSCRIPTEN__)
+  const float scale = 1.0f;
+#else
+  const float scale = GetWindowScaleDPI().y;
+#endif
+  if (!IsWindowState(FLAG_WINDOW_HIGHDPI)) {
+    config.SizePixels = std::ceil(config.SizePixels * scale);
+  }
+  config.ExtraSizeScale = scale;
+#endif
+  config.PixelSnapH = true;
+  ImGui::GetIO().Fonts->AddFontDefaultVector(&config);
+}
+
+}  // namespace
 
 bool ImGuiService::Initialize() {
   if (m_Initialized) {
     return true;
   }
 
+  rlImGuiSetLoadFontsCallback(LoadDefaultFonts);
   rlImGuiSetup(true);
+  rlImGuiSetLoadFontsCallback(nullptr);
 
   m_Initialized = true;
   return true;
