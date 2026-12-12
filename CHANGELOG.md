@@ -2,6 +2,37 @@
 
 All notable changes to LevyeKit are documented here.
 
+## [0.6.1-rc.1] — Integration Stability
+
+### Added
+- Optional Dear ImGui docking support through `LEVYE_WITH_IMGUI_DOCKING`.
+- Optional demo window compilation through `LEVYE_WITH_IMGUI_DEMO`.
+- Sandbox demonstrations for docking and the Dear ImGui demo window.
+
+### Improved
+- Pinned Dear ImGui 1.93.1 standard and docking revisions.
+- Pinned rlImGui dependency revision.
+- Independent docking and demo configuration with invalid-option validation.
+- Integration support for external desktop applications such as LevyeForge.
+
+### Fixed
+- ImGui default-font initialization assertion encountered on macOS ARM64.
+- Font initialization uses the supported rlImGui callback without modifying fetched dependency sources.
+
+### Compatibility
+- Game API remains v17.
+- ImGui API remains v1.
+- Project template schema remains version 2.
+- ImGui, docking and demo support remain optional.
+- Rebuild the host and game module together when changing ImGui variants.
+
+### Validation and Known Limitations
+- macOS ARM64 Sandbox and ImGui configuration regression passed.
+- Initial LevyeForge integration is working on macOS ARM64.
+- Linux and Windows validation is pending.
+- Multi-viewport support is not enabled by docking.
+- Optional modules on Android, iOS and Web remain outside this release's scope.
+
 ## [0.6.0] — Cross-Platform & Framework Integration
 
 ### Added

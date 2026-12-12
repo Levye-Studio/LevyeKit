@@ -114,7 +114,9 @@ LevyeKit provides reusable systems for:
 
 The framework stays intentionally small so games can use raylib directly whenever it already provides the required functionality.
 
-> **Status:** LevyeKit **v0.6.0** provides desktop, Android ARM64, iOS simulator, and Web/HTML5 development workflows, unified display and touch input, platform-aware CLI commands, and standalone exports. See the [Android guide](Platforms/Android/README.md), [iOS guide](Platforms/iOS/README.md), [Physics guide](Docs/Physics-v0.5.0.md), and [Animation guide](Docs/Animation-v0.4.5.md).
+> **Release candidate:** LevyeKit **v0.6.1-rc.1** improves Dear ImGui integration with pinned dependencies, corrected font initialization, optional docking and demo support. Validated on macOS ARM64; Linux and Windows validation is pending.
+
+> **Stable release:** LevyeKit **v0.6.0** provides desktop, Android ARM64, iOS simulator, and Web/HTML5 development workflows, unified display and touch input, platform-aware CLI commands, and standalone exports. See the [Android guide](Platforms/Android/README.md), [iOS guide](Platforms/iOS/README.md), [Physics guide](Docs/Physics-v0.5.0.md), and [Animation guide](Docs/Animation-v0.4.5.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -1184,6 +1186,77 @@ ImGui::End();
 The host handles `BeginFrame`/`EndFrame`; game code should not create a separate
 ImGui context or begin another ImGui frame.
 
+#### Docking and Demo Support
+
+Dear ImGui provides two independent, optional CMake features.
+
+| CMake option | Default | Description |
+|---|---|---|
+| `LEVYE_WITH_IMGUI` | `OFF` | Enable Dear ImGui |
+| `LEVYE_WITH_IMGUI_DOCKING` | `OFF` | Enable the docking branch and host docking configuration |
+| `LEVYE_WITH_IMGUI_DEMO` | `OFF` | Compile the Dear ImGui demo window |
+
+Docking and demo support require `LEVYE_WITH_IMGUI=ON`.
+Neither feature is required for ordinary ImGui usage.
+
+Configure the Sandbox with both features:
+
+```sh
+cmake -S . -B Build/Docking \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DLEVYE_BUILD_EXAMPLES=ON \
+  -DLEVYE_WITH_IMGUI=ON \
+  -DLEVYE_WITH_IMGUI_DOCKING=ON \
+  -DLEVYE_WITH_IMGUI_DEMO=ON
+
+cmake --build Build/Docking
+```
+
+On macOS and Linux, launch from the repository root:
+
+```sh
+./Targets/Docking/bin/Sandbox
+```
+
+Applications own their UI layout. Inside the existing ImGui draw callback:
+
+```cpp
+#if defined(LEVYE_WITH_IMGUI_DOCKING)
+ImGui::DockSpaceOverViewport(
+    0,
+    ImGui::GetMainViewport(),
+    ImGuiDockNodeFlags_PassthruCentralNode);
+#endif
+
+#if defined(LEVYE_WITH_IMGUI_DEMO)
+ImGui::ShowDemoWindow();
+#endif
+```
+
+The host continues to own the shared ImGui context and frame lifecycle.
+Docking does not enable multi-viewport support.
+
+#### Dependency Revisions
+
+| Dependency | Pinned revision |
+|---|---|
+| Dear ImGui 1.93.1 | `1ddd7ee13d12cf2663ca175141e38398fab39711` |
+| Dear ImGui 1.93.1 Docking | `144727fad6ded3055d388dadc4072c9c25ee1891` |
+| rlImGui | `5c17e70e98ae9f50ca94bdcad0e3b3536b46a203` |
+
+LevyeKit initializes its default font through the rlImGui font-loading
+callback using explicit vector-font selection. Fetched dependency
+sources do not require manual modifications.
+
+Use separate build directories for different ImGui configurations.
+When changing ImGui revisions or docking options, stop the application
+and rebuild the host, shared ImGui library and game module together.
+Do not hot-swap different ImGui library configurations.
+
+Previously populated dependencies can be reused with CMake's
+`FETCHCONTENT_FULLY_DISCONNECTED=ON` option. This requires all necessary
+dependency sources to be available locally.
+
 #### Input Capture
 
 When ImGui requests keyboard or mouse input, LevyeKit suppresses the matching
@@ -1904,6 +1977,17 @@ Mobile platforms may use a different development workflow because of platform re
 * [x] Platform-aware CLI defaults, manifest validation and project migration
 * [x] Desktop packaging for macOS, Linux and Windows
 * [x] Web/HTML5 build, run and HTML/ZIP export on macOS, Linux and Windows
+
+### v0.6.1 — Integration Stability (Release candidate)
+
+* [x] Pin Dear ImGui and rlImGui dependency revisions
+* [x] Correct host-owned ImGui font initialization
+* [x] Optional docking support
+* [x] Optional demo window support
+* [x] macOS ARM64 Sandbox configuration regression
+* [x] Initial LevyeForge integration
+* [ ] Linux and Windows regression validation
+* [ ] Stable release
 
 ### v0.6.5 — Raylib Conversion & Migration (Planned)
 
