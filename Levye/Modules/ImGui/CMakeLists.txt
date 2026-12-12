@@ -6,6 +6,22 @@ add_library(LevyeDearImGui SHARED
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
 )
 
+if(LEVYE_WITH_IMGUI_DOCKING)
+    target_compile_definitions(LevyeDearImGui
+        PUBLIC LEVYE_WITH_IMGUI_DOCKING=1
+    )
+endif()
+
+if(LEVYE_WITH_IMGUI_DEMO)
+    target_sources(LevyeDearImGui
+        PRIVATE ${imgui_SOURCE_DIR}/imgui_demo.cpp
+    )
+
+    target_compile_definitions(LevyeDearImGui
+        PUBLIC LEVYE_WITH_IMGUI_DEMO=1
+    )
+endif()
+
 target_include_directories(LevyeDearImGui
     PUBLIC
         ${imgui_SOURCE_DIR}

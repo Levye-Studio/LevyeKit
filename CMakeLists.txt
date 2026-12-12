@@ -40,6 +40,24 @@ option(
 )
 
 option(
+    LEVYE_WITH_IMGUI_DOCKING
+    "Enable Dear ImGui docking support"
+    OFF
+)
+
+option(
+    LEVYE_WITH_IMGUI_DEMO
+    "Include the Dear ImGui demo window"
+    OFF
+)
+
+if((LEVYE_WITH_IMGUI_DOCKING OR LEVYE_WITH_IMGUI_DEMO)
+   AND NOT LEVYE_WITH_IMGUI)
+    message(FATAL_ERROR
+        "ImGui docking and demo require LEVYE_WITH_IMGUI=ON.")
+endif()
+
+option(
     LEVYE_WITH_ANIMATION
     "Enable the LevyeKit Animation module"
     OFF
@@ -598,10 +616,19 @@ endif()
 if(LEVYE_WITH_IMGUI)
     include(FetchContent)
 
+    # Dear ImGui 1.93.1.
+    if(LEVYE_WITH_IMGUI_DOCKING)
+        set(LEVYE_IMGUI_REVISION
+            144727fad6ded3055d388dadc4072c9c25ee1891)
+    else()
+        set(LEVYE_IMGUI_REVISION
+            1ddd7ee13d12cf2663ca175141e38398fab39711)
+    endif()
+
     FetchContent_Declare(
         imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG 1ddd7ee13d12cf2663ca175141e38398fab39711 # v1.93.1
+        GIT_TAG ${LEVYE_IMGUI_REVISION}
     )
 
     FetchContent_Declare(

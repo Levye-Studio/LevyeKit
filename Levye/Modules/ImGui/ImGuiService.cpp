@@ -39,6 +39,10 @@ bool ImGuiService::Initialize() {
   rlImGuiSetup(true);
   rlImGuiSetLoadFontsCallback(nullptr);
 
+#if defined(LEVYE_WITH_IMGUI_DOCKING)
+  ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+#endif
+
   m_Initialized = true;
   return true;
 }
