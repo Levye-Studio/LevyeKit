@@ -114,9 +114,9 @@ LevyeKit provides reusable systems for:
 
 The framework stays intentionally small so games can use raylib directly whenever it already provides the required functionality.
 
-> **Release candidate:** LevyeKit **v0.6.1-rc.1** improves Dear ImGui integration with pinned dependencies, corrected font initialization, optional docking and demo support. Validated on macOS ARM64; Linux and Windows validation is pending.
+> **Latest release:** LevyeKit **v0.6.1** improves Dear ImGui integration with pinned dependencies, corrected font initialization, optional docking and demo support. It also fixes Windows CLI module addition. Validated on macOS ARM64, Linux x86_64 and Windows x86_64 (MinGW-w64 GCC/UCRT64).
 
-> **Stable release:** LevyeKit **v0.6.0** provides desktop, Android ARM64, iOS simulator, and Web/HTML5 development workflows, unified display and touch input, platform-aware CLI commands, and standalone exports. See the [Android guide](Platforms/Android/README.md), [iOS guide](Platforms/iOS/README.md), [Physics guide](Docs/Physics-v0.5.0.md), and [Animation guide](Docs/Animation-v0.4.5.md).
+> **Platform foundation:** LevyeKit **v0.6.0** provides desktop, Android ARM64, iOS simulator, and Web/HTML5 development workflows, unified display and touch input, platform-aware CLI commands, and standalone exports. See the [Android guide](Platforms/Android/README.md), [iOS guide](Platforms/iOS/README.md), [Physics guide](Docs/Physics-v0.5.0.md), and [Animation guide](Docs/Animation-v0.4.5.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

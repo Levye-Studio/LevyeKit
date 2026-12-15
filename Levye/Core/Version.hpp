@@ -22,6 +22,6 @@ inline constexpr std::uint32_t VERSION_PATCH = 1;
 /**
  * @brief Human-readable LevyeKit version string.
  */
-inline constexpr const char *VERSION = "0.6.1-rc.1";
+inline constexpr const char *VERSION = "0.6.1";
 
 } // namespace Levye
