@@ -74,6 +74,7 @@ bool AddCommand::Execute(const std::filesystem::path& projectDirectory, std::str
     return false;
   }
 
+  input.close();
   std::string content = buffer.str();
 
   // Find the [modules] section without changing other sections.
