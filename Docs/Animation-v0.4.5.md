@@ -107,4 +107,4 @@ const Vector3 correctedRoot = Vector3Add(intentRootWorldPosition, balance.positi
 // Apply correctedRoot and balance.orientationAdjustment to the caller-owned rig root.
 ```
 
-The intended frame sequence is: **sample base pose → update contacts and locomotion → calculate stabilization → apply the caller-owned root adjustment → positional IK → orientation IK → apply final pose once**. Quaternions are xyzw; angles are radians. Keep inputs finite and normalized where required. See `AnimationAPI.hpp` for callback parameter ownership and [known limitations](Known-Issues-v0.4.5.md).
+The intended frame sequence is: **sample base pose → update contacts and locomotion → calculate stabilization → apply the caller-owned root adjustment → positional IK → orientation IK → apply final pose once**. Quaternions are xyzw; angles are radians. Keep inputs finite and normalized where required. See `AnimationAPI.hpp` for callback parameter ownership.
