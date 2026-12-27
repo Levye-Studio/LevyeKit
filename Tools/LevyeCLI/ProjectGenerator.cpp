@@ -64,14 +64,16 @@ bool ProjectGenerator::Generate(const std::string& name,
                                 const std::filesystem::path& templateDirectory,
                                 const std::filesystem::path& frameworkDirectory,
                                 const std::vector<std::string>& modules, bool android, bool ios,
-                                bool web) {
+                                bool web, const std::string& targetOverride) {
   if (name.empty()) {
     std::cerr << "[Levye] Project name cannot be empty.\n";
 
     return false;
   }
 
-  const std::string target = CreateTargetName(name);
+  const std::string target = targetOverride.empty() ? CreateTargetName(name) : targetOverride;
+  if (!targetOverride.empty() && CreateTargetName(targetOverride) != targetOverride)
+    return false;
 
   for (const auto& module : modules) {
     if (!ModuleRegistry::Exists(module)) {

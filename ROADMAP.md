@@ -111,8 +111,10 @@
 
 ## v0.6.5 — Raylib Conversion & Migration (In progress)
 
-* [ ] Expand conversion support for existing raylib projects
-* [ ] Improve migration of existing game code and project layouts
+* [x] Preserve supported CMake sources, selected assets, and recoverable backups
+* [x] Detect project-local headers and native platform boundaries conservatively
+* [ ] Complete graphical, hot-reload, Linux, and Windows acceptance checks
+* [ ] Expand conversion only for verified project layouts and lifecycle patterns
 
 ## v0.6.6 — Cross-Platform Module Support (Planned)
 

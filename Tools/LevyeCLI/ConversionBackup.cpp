@@ -1,11 +1,17 @@
 #include "ConversionBackup.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <iterator>
+#include <limits>
 #include <set>
 #include <sstream>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "SHA256.hpp"
@@ -14,12 +20,50 @@ namespace Levye {
 namespace {
 namespace fs = std::filesystem;
 
+/** @brief One planned output and its before/after content fingerprints. */
 struct Record {
   fs::path relative;
   bool existed = false;
   std::string before;
   std::string after;
 };
+
+using BackupCandidate = std::pair<std::uint64_t, fs::path>;
+
+bool BackupNumber(std::string_view name, std::uint64_t& number) {
+  constexpr std::string_view base = ".levye-convert-backup";
+  if (name == base) {
+    number = 1;
+    return true;
+  }
+  if (!name.starts_with(base) || name.size() <= base.size() + 1 || name[base.size()] != '-')
+    return false;
+  const auto suffix = name.substr(base.size() + 1);
+  const auto [end, error] = std::from_chars(suffix.data(), suffix.data() + suffix.size(), number);
+  return error == std::errc{} && end == suffix.data() + suffix.size() && number >= 2 &&
+         std::to_string(number) == suffix;
+}
+
+/** @brief Finds numbered backups even when earlier suffixes are missing.
+ * @return False only when directory enumeration fails; candidate integrity is checked later.
+ */
+bool DiscoverBackups(const fs::path& root, std::vector<BackupCandidate>& candidates,
+                     std::string& error) {
+  std::error_code ec;
+  for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto name = it->path().filename().string();
+    std::uint64_t number = 0;
+    if (BackupNumber(name, number))
+      candidates.emplace_back(number, it->path());
+  }
+  if (ec) {
+    error = "Cannot inspect conversion backup directories: " + ec.message();
+    return false;
+  }
+  std::sort(candidates.begin(), candidates.end(),
+            [](const BackupCandidate& a, const BackupCandidate& b) { return a.first > b.first; });
+  return true;
+}
 
 bool ReadRegular(const fs::path& path, std::string& result) {
   std::error_code ec;
@@ -71,6 +115,7 @@ bool ValidDigest(const std::string& digest) {
   return true;
 }
 
+/** @brief Reads the v2 manifest only after verifying its own SHA-256 sidecar. */
 bool ReadManifest(const fs::path& backup, std::vector<Record>& records) {
   std::string manifest, expected;
   if (!ReadRegular(backup / "manifest.txt", manifest) ||
@@ -113,6 +158,45 @@ bool ReadState(const fs::path& backup, bool& started, bool& complete) {
   return true;
 }
 
+/** @brief Rejects unsafe backup paths and originals that no longer match the manifest. */
+bool ReadValidBackup(const fs::path& backup, std::vector<Record>& records, bool& started,
+                     bool& complete) {
+  std::error_code ec;
+  if (!fs::is_directory(fs::symlink_status(backup, ec)) || ec ||
+      !NoSymlinkComponents(backup, "manifest.txt") ||
+      !NoSymlinkComponents(backup, "manifest.sha256") || !ReadManifest(backup, records) ||
+      !ReadState(backup, started, complete))
+    return false;
+  for (const auto& record : records) {
+    if (!record.existed)
+      continue;
+    std::string original;
+    if (!NoSymlinkComponents(backup, fs::path("original") / record.relative) ||
+        !ReadRegular(backup / "original" / record.relative, original) ||
+        SHA256(original) != record.before)
+      return false;
+  }
+  return true;
+}
+
+/** @brief Checks that an already completed rollback still matches its original files. */
+bool CompletedRollbackMatches(const fs::path& root, const std::vector<Record>& records) {
+  for (const auto& record : records) {
+    if (!NoSymlinkComponents(root, record.relative))
+      return false;
+    const auto output = root / record.relative;
+    std::string current;
+    const bool present = ReadRegular(output, current);
+    if (record.existed) {
+      if (!present || SHA256(current) != record.before)
+        return false;
+    } else if (present || fs::exists(output)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool Marker(const fs::path& path) {
   std::error_code ec;
   if (fs::exists(path, ec) || ec)
@@ -124,14 +208,30 @@ bool Marker(const fs::path& path) {
 
 bool SaveConversionBackup(const fs::path& root, const std::vector<PendingFile>& files,
                           fs::path& backup, std::string& error) {
-  backup = root / ".levye-convert-backup";
-  for (int suffix = 2; fs::exists(backup); ++suffix)
-    backup = root / (".levye-convert-backup-" + std::to_string(suffix));
-  std::error_code ec;
-  if (!fs::create_directory(backup, ec) || ec) {
-    error = "Cannot create conversion backup: " + backup.string();
-    backup.clear();
+  std::vector<BackupCandidate> candidates;
+  if (!DiscoverBackups(root, candidates, error))
     return false;
+  if (!candidates.empty() &&
+      candidates.front().first == std::numeric_limits<std::uint64_t>::max()) {
+    error = "Conversion backup numbering is exhausted.";
+    return false;
+  }
+  // Choose above the highest observed suffix, then retry creation to avoid name collisions.
+  std::uint64_t number = candidates.empty() ? 1 : candidates.front().first + 1;
+  std::error_code ec;
+  for (;;) {
+    backup = root / (number == 1 ? ".levye-convert-backup"
+                                 : ".levye-convert-backup-" + std::to_string(number));
+    ec.clear();
+    if (fs::create_directory(backup, ec))
+      break;
+    if ((ec && ec != std::errc::file_exists) ||
+        number == std::numeric_limits<std::uint64_t>::max()) {
+      error = "Cannot create conversion backup: " + backup.string() + ": " + ec.message();
+      backup.clear();
+      return false;
+    }
+    ++number;
   }
   std::ostringstream manifest;
   manifest << "levye-convert-backup-v2\n";
@@ -178,31 +278,51 @@ bool RollbackConversion(const fs::path& root, std::string& error) {
     error = "Project root is missing or unsafe.";
     return false;
   }
-  fs::path backup = projectRoot / ".levye-convert-backup";
-  for (int suffix = 2;
-       fs::exists(projectRoot / (".levye-convert-backup-" + std::to_string(suffix))); ++suffix)
-    backup = projectRoot / (".levye-convert-backup-" + std::to_string(suffix));
-  if (!fs::is_directory(fs::symlink_status(backup, ec)) || ec ||
-      !NoSymlinkComponents(backup, "manifest.txt") ||
-      !NoSymlinkComponents(backup, "manifest.sha256")) {
-    error = "Conversion backup directory is unsafe.";
+  std::vector<BackupCandidate> candidates;
+  if (!DiscoverBackups(projectRoot, candidates, error))
     return false;
-  }
   std::vector<Record> records;
-  if (!ReadManifest(backup, records)) {
-    error = "Conversion backup metadata is missing or corrupt: " + backup.string();
+  std::vector<Record> completedRecords;
+  bool started = false;
+  bool found = false, completed = false;
+  fs::path backup;
+  // A valid completed backup is only an idempotency check. Search older entries for
+  // the latest active conversion, skipping corrupt entries without trusting their contents.
+  for (const auto& candidate : candidates) {
+    std::vector<Record> candidateRecords;
+    bool candidateStarted = false, candidateComplete = false;
+    if (!ReadValidBackup(candidate.second, candidateRecords, candidateStarted, candidateComplete)) {
+      std::cerr << "[Levye] Warning: Ignoring invalid conversion backup: " << candidate.second
+                << '\n';
+      continue;
+    }
+    if (candidateComplete) {
+      if (!completed)
+        completedRecords = std::move(candidateRecords);
+      completed = true;
+      continue;
+    }
+    backup = candidate.second;
+    records = std::move(candidateRecords);
+    started = candidateStarted;
+    found = true;
+    break;
+  }
+  if (!found) {
+    if (completed) {
+      if (CompletedRollbackMatches(projectRoot, completedRecords))
+        return true;
+      error = "Project differs from the completed conversion rollback.";
+      return false;
+    }
+    error = "No valid, active conversion backup was found.";
     return false;
   }
-  bool started = false, complete = false;
-  if (!ReadState(backup, started, complete)) {
-    error = "Conversion rollback state is invalid.";
-    return false;
-  }
-  if (complete)
-    return true;
 
   std::vector<PendingFile> restores;
   std::vector<fs::path> removals;
+  // Check every destination before changing any file. After a started rollback,
+  // original hashes and absent generated files also represent recoverable progress.
   for (const auto& record : records) {
     const auto output = projectRoot / record.relative;
     if (!NoSymlinkComponents(projectRoot, record.relative)) {
@@ -244,7 +364,7 @@ bool RollbackConversion(const fs::path& root, std::string& error) {
     error = "Cannot record rollback start; no files changed.";
     return false;
   }
-  // The marker makes a later invocation recoverable after a process interruption.
+  // The start marker permits recovery if restoration or removal is interrupted.
   if (!restores.empty() && !CommitFiles(projectRoot, restores, error))
     return false;
   for (const auto& output : removals) {

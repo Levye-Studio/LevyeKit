@@ -1,9 +1,13 @@
 #include "ConvertCommand.hpp"
 
+#include "CMakeFileAPI.hpp"
+
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <toml++/toml.hpp>
@@ -21,6 +25,7 @@ namespace Levye {
 namespace {
 namespace fs = std::filesystem;
 
+/** @brief Proposed writes, preserved paths, and diagnostics before any mutation. */
 struct ConversionPlan {
   std::vector<PendingFile> files;
   std::vector<fs::path> preserved;
@@ -55,6 +60,8 @@ bool SafeMissing(const fs::path& path) {
 
 bool ValidateDestinations(const fs::path& root, const std::vector<PendingFile>& files,
                           std::string& error) {
+  // Reject symlinks in every path component during planning; the transaction
+  // performs its own destination checks before installation.
   for (const auto& file : files) {
     const auto relative = file.path.lexically_normal().lexically_relative(root);
     if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") {
@@ -105,6 +112,8 @@ std::string CMakeList(std::string_view command, std::string_view target,
 }
 
 bool RenderGame(std::string& text, const ConversionAnalysis& analysis) {
+  // Only the analyzer's restricted drawing loop is transplanted; the host owns
+  // window creation and frame boundaries in the generated game callback.
   if (analysis.lifecycle != ConversionLifecycle::RaylibApplication)
     return true;
   const auto name = text.find("void OnDraw(");
@@ -121,9 +130,13 @@ bool RenderGame(std::string& text, const ConversionAnalysis& analysis) {
 
 bool PlanConversion(const ConversionAnalysis& analysis, const fs::path& templateRoot,
                     ConversionPlan& plan) {
+  // Analyze first, then assemble all writes before backup or transaction begins.
   const auto& root = analysis.projectRoot;
   const auto& original = analysis.targets.front();
   const bool library = original.type != ConversionProjectType::Executable;
+  plan.notes.push_back(
+      "Original C++ standard: C++" + std::to_string(analysis.cppStandard) +
+      (library ? "; preserved on the original library target." : "; generated Game uses C++20."));
   const std::string hostTarget = library && analysis.projectName == original.name
                                      ? analysis.projectName + "Host"
                                      : analysis.projectName;
@@ -222,14 +235,33 @@ bool PlanConversion(const ConversionAnalysis& analysis, const fs::path& template
         "Original library remains a separate CMake target; the generated game is a starter "
         "module.");
   }
-  if (analysis.assetDirectory != "Assets" &&
-      !ReplaceOnce(config, "assets = \"Assets\"",
-                   "assets = \"" + analysis.assetDirectory.generic_string() + "\"")) {
-    plan.error = "Current project manifest template has an unsupported assets setting.";
-    return false;
+  const std::string assetPath = analysis.assetDirectory.generic_string();
+
+  if (assetPath != "Assets") {
+    // Let the TOML formatter escape quotes and special characters in asset paths.
+    const toml::table assetSetting{{"assets", assetPath}};
+    std::ostringstream serialized;
+    serialized << toml::toml_formatter{assetSetting};
+
+    std::string setting = serialized.str();
+    while (!setting.empty() && (setting.back() == '\n' || setting.back() == '\r'))
+      setting.pop_back();
+
+    if (!ReplaceOnce(config, "assets = \"Assets\"", setting)) {
+      plan.error = "Current project manifest template has an unsupported assets setting.";
+      return false;
+    }
   }
+
   try {
-    (void)toml::parse(config);
+    // Confirm the serialized manifest has the intended value, not merely valid syntax.
+    const auto parsed = toml::parse(config);
+    const auto parsedAssets = parsed["paths"]["assets"].value<std::string>();
+
+    if (!parsedAssets || *parsedAssets != assetPath) {
+      plan.error = "Generated levye.project does not preserve the selected asset path.";
+      return false;
+    }
   } catch (const toml::parse_error&) {
     plan.error = "Generated levye.project is invalid.";
     return false;
@@ -241,6 +273,8 @@ bool PlanConversion(const ConversionAnalysis& analysis, const fs::path& template
     for (const auto& source : original.sources)
       cmake += "    " + CMakeQuoted(source) + "\n";
     cmake += ")\n";
+    cmake += "set_property(TARGET " + original.name + " PROPERTY CXX_STANDARD " +
+             std::to_string(analysis.cppStandard) + ")\n";
     for (const auto& setting : original.cmakeSettings)
       cmake += setting + "\n";
     cmake += "add_dependencies(Game " + original.name + ")\n";
@@ -280,6 +314,7 @@ bool PlanConversion(const ConversionAnalysis& analysis, const fs::path& template
   return true;
 }
 
+/** @brief Checks installed bytes and structural markers before a transaction completes. */
 bool ValidateCommitted(const ConversionPlan& plan, const fs::path& root, std::string& error) {
   for (const auto& file : plan.files) {
     std::string actual;
@@ -318,10 +353,62 @@ bool ValidateCommitted(const ConversionPlan& plan, const fs::path& root, std::st
 }  // namespace
 
 int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& frameworkRoot,
-                            bool dryRun, bool check, const fs::path& assetOverride) {
+                            bool dryRun, bool check, const fs::path& assetOverride,
+                            const fs::path& cmakeBuildDirectory) {
   const auto analysis = ProjectAnalyzer::Analyze(projectDirectory, assetOverride);
   std::cout << "[Levye] Conversion analysis\n"
             << "[Levye] Project: " << analysis.projectRoot << '\n';
+  if (!cmakeBuildDirectory.empty()) {
+    auto configured = ReadCMakeFileAPI(analysis.projectRoot, cmakeBuildDirectory);
+    if (!configured.error.empty()) {
+      std::cerr << "[Levye] File API: " << configured.error << '\n';
+      return 1;
+    }
+    std::cout << "[Levye] Configured CMake File API discovery (read-only)\n"
+              << "[Levye] Source: " << configured.sourceDirectory << '\n'
+              << "[Levye] Build: " << configured.binaryDirectory << '\n';
+    for (const auto& name : configured.projects)
+      std::cout << "[Levye] Configured project: " << name << '\n';
+    for (const auto& target : configured.targets) {
+      std::cout << "[Levye] Configured target [" << target.configuration << "]: " << target.name
+                << " (" << target.type << ", " << target.sources.size() << " sources, "
+                << target.dependencies.size() << " dependencies; project " << target.project
+                << "; source " << target.sourceDirectory << "; build " << target.binaryDirectory
+                << ")\n";
+      for (const auto& group : target.compileGroups)
+        std::cout << "[Levye]   " << group.language << " standard "
+                  << (group.standard.empty() ? "unknown" : group.standard) << ", "
+                  << group.includes.size() << " includes, " << group.definitions.size()
+                  << " definitions, " << group.options.size() << " option fragments\n";
+      for (const auto& source : target.sources)
+        if (source.generated || source.ownership == "external dependency")
+          std::cout << "[Levye]   Source " << source.path << " [" << source.ownership << "]\n";
+      for (const auto& dependency : target.dependencies)
+        std::cout << "[Levye]   Depends on " << dependency << '\n';
+    }
+    if (!analysis.projectName.empty() &&
+        std::find(configured.projects.begin(), configured.projects.end(), analysis.projectName) ==
+            configured.projects.end()) {
+      configured.facts.push_back({"project", analysis.projectName,
+                                  "absent from configured project list", DiscoveryState::Conflict});
+      std::cout << "[Levye] Discovery conflict: static project " << analysis.projectName
+                << " is absent from the configured project list.\n";
+    }
+    if (analysis.cppStandard != 0)
+      for (const auto& target : configured.targets)
+        for (const auto& group : target.compileGroups)
+          if (group.language == "CXX" && !group.standard.empty() &&
+              group.standard != std::to_string(analysis.cppStandard)) {
+            configured.facts.push_back(
+                {"standard", target.name, group.standard, DiscoveryState::Conflict});
+            std::cout << "[Levye] Discovery conflict: static C++" << analysis.cppStandard
+                      << " differs from configured " << target.name << " C++" << group.standard
+                      << ". Review target-specific settings.\n";
+          }
+    for (const auto& warning : configured.warnings)
+      std::cout << "[Levye] Configured discovery warning: " << warning << '\n';
+    std::cout << "[Levye] Configured targets do not change automatic conversion eligibility.\n";
+  }
   if (analysis.alreadyLevyeKit) {
     std::cout << "[Levye] Already a LevyeKit project. Use levye upgrade.\n";
     return 0;
@@ -331,6 +418,10 @@ int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& fr
               << finding.category << "]: " << finding.detail << '\n';
   for (const auto& warning : analysis.warnings)
     std::cout << "[Levye] Warning: " << warning << '\n';
+  std::cout << "[Levye] Warning: Original raylib version: "
+            << (analysis.requestedRaylibVersion.empty() ? "unknown"
+                                                        : analysis.requestedRaylibVersion)
+            << "; converted projects use LevyeKit raylib 6.2. Review API compatibility.\n";
   if (!analysis.CanConvert()) {
     for (const auto& error : analysis.errors)
       std::cerr << "[Levye] Unsupported: " << error << '\n';
@@ -345,11 +436,17 @@ int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& fr
   std::cout << "[Levye] Name: " << analysis.projectName << '\n'
             << "[Levye] Target: " << target.name << " (" << target.sources.size()
             << " source files)\n"
+            << "[Levye] C++ standard: C++" << analysis.cppStandard << '\n'
+            << "[Levye] Assets: " << analysis.assetDirectory.generic_string() << '\n'
             << "[Levye] Type: "
             << (target.type == ConversionProjectType::Executable      ? "raylib executable"
                 : target.type == ConversionProjectType::StaticLibrary ? "static library"
                                                                       : "shared library")
             << '\n';
+  for (const auto& source : target.sources)
+    std::cout << "[Levye] Source: " << source.generic_string() << '\n';
+  for (const auto& dependency : target.dependencies)
+    std::cout << "[Levye] Dependency: " << dependency << '\n';
   ConversionPlan plan;
   if (!PlanConversion(analysis, frameworkRoot / "Templates/Default", plan)) {
     std::cerr << "[Levye] Unsupported: " << plan.error << '\n';
@@ -363,6 +460,8 @@ int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& fr
     std::cout << "  PRESERVE  " << path.generic_string() << '\n';
   for (const auto& note : plan.notes)
     std::cout << "[Levye] " << note << '\n';
+  std::cout << "[Levye] Applied conversion keeps a SHA-256 backup; use "
+               "levye convert --rollback before editing generated files.\n";
   std::cout << "[Levye] Status: Ready for conversion\n";
   if (check)
     return 2;
@@ -386,6 +485,7 @@ int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& fr
                    [&](std::string& validationError) {
                      return ValidateCommitted(plan, analysis.projectRoot, validationError);
                    })) {
+    // Retain the persistent backup when the transaction cannot fully undo its writes.
     if (error.find("rollback incomplete") == std::string::npos) {
       std::error_code cleanupError;
       fs::remove_all(backup, cleanupError);

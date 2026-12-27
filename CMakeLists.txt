@@ -903,6 +903,13 @@ add_executable(
     Tools/LevyeCLI/ConvertCommand.cpp
     Tools/LevyeCLI/ConversionBackup.cpp
     Tools/LevyeCLI/ProjectAnalyzer.cpp
+    Tools/LevyeCLI/CMakeFileAPI.cpp
+    Tools/LevyeCLI/NativeProcess.cpp
+    Tools/LevyeCLI/ClangSemanticAnalyzer.cpp
+    Tools/LevyeCLI/SemanticIdentity.cpp
+    Tools/LevyeCLI/MigrationPlanner.cpp
+    Tools/LevyeCLI/MigrationSourceGenerator.cpp
+    Tools/LevyeCLI/MigrationProjectGenerator.cpp
 
     Levye/Project/ProjectConfig.cpp
     Levye/Project/ProjectLoader.cpp

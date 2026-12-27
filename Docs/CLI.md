@@ -16,7 +16,7 @@ levye export [options]
 levye clean [options]
 levye project
 levye upgrade [--dry-run|--check]
-levye convert [path] [--dry-run|--check]
+levye convert [path] [--dry-run|--check|--rollback] [--assets <relative-path>]
 
 levye --help
 levye --version
@@ -268,10 +268,10 @@ directory.
 
 Use `--assets <relative-path>` when the project uses a differently named asset
 directory or contains more than one candidate. The path must be an existing
-project directory without symlinks.
+project-relative directory without symlinks.
 
-Automatic conversion supports a single C++17 or C++20 CMake target: a
-static/shared library with literal source files, or a simple raylib executable
+Automatic conversion supports one CMake target: a C++17 or C++20 static/shared
+library with literal source files, or a C++20 raylib executable
 with literal window settings and static drawing calls. The raylib converter moves
 validated drawing calls into `GameAPI.OnDraw`; the host takes over the window
 and frame loop. Additional C++ sources without raylib lifecycle calls are
@@ -288,14 +288,48 @@ the backup remains available afterward. Keep it until the converted project
 has been verified.
 
 Complex game loops, additional lifecycle owners, external dependencies, and computed
-CMake expressions require manual adaptation. The CLI explains why it declined
-conversion. Generated CMake uses `LEVYE_ROOT` from `levye build`, or from a
-user-supplied CMake variable/environment variable when invoking CMake directly.
+CMake expressions require manual adaptation. The analyzer inspects quoted
+project-local headers and headers found through validated target include
+directories. It follows transitive includes without following symlinks or
+leaving the project. Inspection stops at 32 include levels, 512 files, or 8 MiB
+of source text; incomplete or unsafe inspection blocks conversion. Unresolved
+local includes and nonstandard angle includes need review. Platform directories
+and preprocessor macros alone are informational; native platform headers and
+native lifecycle ownership block automatic conversion. This lexical inspection
+does not evaluate CMake or preprocess conditional C++ code.
+
+The CLI explains why it declined conversion. Generated CMake uses `LEVYE_ROOT`
+from `levye build`, or from a user-supplied CMake variable/environment variable
+when invoking CMake directly.
 Conversion validates generated structure and rolls back failed writes; build
 and runtime behavior still require project-specific verification.
 Read-only analysis reports detected assets, build targets, dependencies, and platform
 integrations. These findings do not imply that a complex project can be
 converted automatically.
+Static discovery can inspect bounded literal `add_subdirectory` paths and report
+project declarations, target kinds, C++ standards, raylib revisions, platform
+conditions, and CMake commands that may have side effects. It does not run CMake,
+resolve computed values, follow symlinks, or make nested targets eligible for
+automatic conversion. `--check` and `--dry-run` remain non-executing and do not
+modify the inspected project. A future configured-discovery workflow using the
+CMake File API would require explicit authorization and review of project scripts:
+CMake configuration can execute processes, download dependencies, and modify files.
+In particular, a project that disables TLS verification during FetchContent must
+be reviewed before configuration. For an **already configured** build directory,
+`levye convert <path> --check --cmake-build-dir <build-path>` reads existing
+codemodel-v2 replies without running CMake, writing a query file, or changing
+conversion eligibility. It reports configured projects, targets, sources, compile
+groups, standards, and dependencies separately from static candidates. A matching
+source/build path only checks reply provenance; it does not prove the reply is
+fresh or that the earlier CMake configuration was trustworthy. Missing, malformed,
+unsafe, or mismatched replies cause an error. The option is valid only with
+`--check`; `--dry-run` remains static and non-executing.
+
+The backup records SHA-256 fingerprints of planned outputs and saved originals.
+Rollback checks these before modifying files and refuses user edits or corrupt
+backups. It can resume an interrupted rollback, but conversion and rollback are
+not crash-atomic and do not support concurrent project writers. Keep the backup
+until build and runtime behavior have been verified.
 
 Command-specific help is also available:
 

@@ -232,6 +232,7 @@ void PrintConvertHelp() {
             << "\n"
             << "Usage:\n"
             << "  levye convert [path] [--dry-run|--check|--rollback] [--assets path]\n"
+            << "  levye convert [path] --check --cmake-build-dir <existing-build>\n"
             << "\n"
             << "Options:\n"
             << "  --dry-run         Show the complete plan without modifying files\n"
@@ -239,6 +240,7 @@ void PrintConvertHelp() {
                "pending\n"
             << "  --rollback        Restore unchanged converted files from the backup\n"
             << "  --assets <path>   Select an existing project-relative asset directory\n"
+            << "  --cmake-build-dir <path>  Read existing CMake File API replies with --check\n"
             << "  -h, --help        Show this help message\n";
 }
 
@@ -809,6 +811,7 @@ int main(int argc, char** argv) {
     bool check = false;
     bool rollback = false;
     std::filesystem::path assetOverride;
+    std::filesystem::path cmakeBuildDirectory;
     bool pathProvided = false;
 
     for (int i = 2; i < argc; ++i) {
@@ -843,6 +846,16 @@ int main(int argc, char** argv) {
           std::cerr << "[Levye] --assets requires one directory path.\n";
           return 1;
         }
+      } else if (argument == "--cmake-build-dir") {
+        if (!cmakeBuildDirectory.empty() || i + 1 >= argc) {
+          std::cerr << "[Levye] --cmake-build-dir requires one existing directory path.\n";
+          return 1;
+        }
+        cmakeBuildDirectory = argv[++i];
+        if (cmakeBuildDirectory.empty() || cmakeBuildDirectory.string().front() == '-') {
+          std::cerr << "[Levye] --cmake-build-dir requires one existing directory path.\n";
+          return 1;
+        }
       } else if (!argument.empty() && argument.front() == '-') {
         std::cerr << "[Levye] Unknown option: " << argument << '\n';
         return 1;
@@ -865,12 +878,16 @@ int main(int argc, char** argv) {
       std::cerr << "[Levye] --assets cannot be used with --rollback.\n";
       return 1;
     }
+    if (!cmakeBuildDirectory.empty() && !check) {
+      std::cerr << "[Levye] --cmake-build-dir is available only with --check.\n";
+      return 1;
+    }
     if (rollback)
       return Levye::ConvertCommand::Rollback(projectDirectory);
     const auto frameworkRoot =
         Levye::ExecutablePath::GetDirectory().parent_path().parent_path().parent_path();
     return Levye::ConvertCommand::Execute(projectDirectory, frameworkRoot, dryRun, check,
-                                          assetOverride);
+                                          assetOverride, cmakeBuildDirectory);
   }
 
   else if (command == "clean") {

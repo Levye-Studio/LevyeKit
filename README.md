@@ -145,9 +145,11 @@ levye run
 | `levye clean` | Clean build artifacts |
 | `levye project` | Manage project configuration |
 | `levye upgrade` | Upgrade an existing LevyeKit project |
-| `levye convert` | Convert supported CMake/raylib projects |
+| `levye convert` | Conservatively convert supported CMake/raylib projects with backup and rollback |
 
 See the [CLI reference](Docs/CLI.md) for options, examples and limitations.
+The v0.6.5 converter work remains in development; native platform integrations
+and custom game lifecycles require manual adaptation.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
