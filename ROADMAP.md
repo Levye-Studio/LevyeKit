@@ -111,13 +111,16 @@
 
 ## v0.6.5 — Raylib Conversion & Migration (In progress)
 
-* [x] Preserve supported CMake sources, selected assets, and recoverable backups
-* [x] Detect project-local headers and native platform boundaries conservatively
-* [x] Gate read-only semantic check and dry-run behind `LEVYE_WITH_EXPERIMENTAL_CONVERTER` (default OFF)
-* [ ] Resume at A07.6.5 with end-to-end validation of the supported release scope
-* [ ] Later release — review semantic publication, recovery and rollback together before enabling automatic migration
-* [ ] Complete graphical, hot-reload, Linux, and Windows acceptance checks
-* [ ] Expand conversion only for verified project layouts and lifecycle patterns
+This update improves the existing converter and introduces an optional, read-only preview for more complex raylib projects. Full automatic migration is postponed to a future release.
+
+* [x] Preserve original source files, selected assets, and recoverable backups
+* [x] Detect unsupported native platform integrations and unsafe conversion paths
+* [x] Improve strict conversion and rollback reliability
+* [x] Add an experimental conversion preview (`--check` and `--dry-run`), disabled by default
+* [x] Verify the CLI builds and converter behavior with the experimental option on and off on macOS
+* [ ] Complete end-to-end regression testing of the release scope
+* [ ] Verify graphics and hot reload on desktop
+* [ ] Complete Linux and Windows validation and release preparation
 
 ## v0.6.6 — Cross-Platform Module Support (Planned)
 
@@ -144,10 +147,16 @@
 * [ ] Model import interface and validated asset pipeline
 * [ ] Extend raylib-supported 3D formats, including FBX
 
+## Future release — Automatic Raylib Migration (Deferred)
+
+* [ ] Expand support for CMake project layouts and game lifecycles
+* [ ] Generate and safely apply complete migrations to LevyeKit
+* [ ] Finish and validate recovery and rollback for automatic migrations
+* [ ] Validate migrated games across supported platforms before enabling automatic conversion
+
 ## Levye CLI
 
 * [x] Desktop, Android, iOS and Web export workflows
-* [ ] Further project conversion and migration improvements
 
 ## Platform & Framework
 
