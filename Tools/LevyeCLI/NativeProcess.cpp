@@ -230,10 +230,24 @@ bool Pipe(Fd& readEnd, Fd& writeEnd) {
   return true;
 }
 
-void NonBlocking(int descriptor) {
+/** @brief Writes a small setup record without leaving the post-fork safe-call subset. */
+bool WriteBytes(int descriptor, const void* data, std::size_t size) {
+  const auto* bytes = static_cast<const char*>(data);
+  while (size > 0) {
+    const ssize_t count = write(descriptor, bytes, size);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      return false;
+    bytes += count;
+    size -= static_cast<std::size_t>(count);
+  }
+  return true;
+}
+
+bool NonBlocking(int descriptor) {
   const int flags = fcntl(descriptor, F_GETFL, 0);
-  if (flags >= 0)
-    fcntl(descriptor, F_SETFL, flags | O_NONBLOCK);
+  return flags >= 0 && fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
 void Consume(Fd& stream, std::string& output, std::size_t limit, bool& exceeded) {
@@ -279,12 +293,20 @@ ProcessResult Execute(const ProcessRequest& request) {
   for (auto& item : envStore)
     env.push_back(item.data());
   env.push_back(nullptr);
-  Fd outRead, outWrite, errRead, errWrite, launchRead, launchWrite;
-  if (!Pipe(outRead, outWrite) || !Pipe(errRead, errWrite) || !Pipe(launchRead, launchWrite)) {
+  Fd outRead, outWrite, errRead, errWrite, launchRead, launchWrite, gateRead, gateWrite, groupRead,
+      groupWrite, releaseRead, releaseWrite;
+  if (!Pipe(outRead, outWrite) || !Pipe(errRead, errWrite) || !Pipe(launchRead, launchWrite) ||
+      !Pipe(gateRead, gateWrite) || !Pipe(groupRead, groupWrite) ||
+      !Pipe(releaseRead, releaseWrite)) {
     result.error = std::strerror(errno);
     return result;
   }
-  fcntl(launchWrite.value, F_SETFD, FD_CLOEXEC);
+  if (fcntl(launchWrite.value, F_SETFD, FD_CLOEXEC) != 0 || !NonBlocking(outRead.value) ||
+      !NonBlocking(errRead.value) || !NonBlocking(launchRead.value) ||
+      !NonBlocking(groupRead.value)) {
+    result.error = std::strerror(errno);
+    return result;
+  }
   const pid_t pid = fork();
   if (pid < 0) {
     result.error = std::strerror(errno);
@@ -294,57 +316,89 @@ ProcessResult Execute(const ProcessRequest& request) {
     close(outRead.value);
     close(errRead.value);
     close(launchRead.value);
-    setpgid(0, 0);
+    close(gateWrite.value);
+    close(groupRead.value);
+    close(releaseWrite.value);
+    const int groupResult = setpgid(0, 0);
+    const int groupError = errno;
+    // The parent may establish the group when this call loses the fork race.
+    // Wait for that attempt before allowing the executable to run.
+    char gate = 0;
+    ssize_t gateCount;
+    do {
+      gateCount = read(gateRead.value, &gate, 1);
+    } while (gateCount < 0 && errno == EINTR);
+    close(gateRead.value);
+    if (gateCount != 0 || getpgrp() != getpid()) {
+      const int code = groupResult < 0 ? groupError : EPERM;
+      WriteBytes(launchWrite.value, &code, sizeof(code));
+      _exit(127);
+    }
+    const char groupReady = 1;
+    if (!WriteBytes(groupWrite.value, &groupReady, 1))
+      _exit(127);
+    close(groupWrite.value);
+    // The parent must receive the acknowledgement before exec can begin.
+    char release = 0;
+    ssize_t releaseCount;
+    do {
+      releaseCount = read(releaseRead.value, &release, 1);
+    } while (releaseCount < 0 && errno == EINTR);
+    close(releaseRead.value);
+    if (releaseCount != 0)
+      _exit(127);
     if (dup2(outWrite.value, STDOUT_FILENO) < 0 || dup2(errWrite.value, STDERR_FILENO) < 0 ||
         chdir(directory.c_str()) != 0) {
       const int code = errno;
-      write(launchWrite.value, &code, sizeof(code));
+      WriteBytes(launchWrite.value, &code, sizeof(code));
       _exit(127);
     }
     close(outWrite.value);
     close(errWrite.value);
     execve(executable.c_str(), argv.data(), env.data());
     const int code = errno;
-    write(launchWrite.value, &code, sizeof(code));
+    WriteBytes(launchWrite.value, &code, sizeof(code));
     _exit(127);
   }
-  // Close the fork/setpgid race before a timeout can target the process group.
-  if (setpgid(pid, pid) != 0 && errno != EACCES && errno != ESRCH) {
-    const int groupError = errno;
-    // The child may have established its own group before the parent's call.
-    if (getpgid(pid) != pid) {
-      result.error = std::string("Parent setpgid failed: ") + std::strerror(groupError);
-      kill(pid, SIGKILL);
-    }
-  }
+  close(gateRead.value);
+  gateRead.value = -1;
+  close(groupWrite.value);
+  groupWrite.value = -1;
+  close(releaseRead.value);
+  releaseRead.value = -1;
+  // The child verifies the resulting group before exec, regardless of which
+  // setpgid call established it. Releasing this gate does not authorize exec.
+  setpgid(pid, pid);
+  close(gateWrite.value);
+  gateWrite.value = -1;
   close(outWrite.value);
   outWrite.value = -1;
   close(errWrite.value);
   errWrite.value = -1;
   close(launchWrite.value);
   launchWrite.value = -1;
-  NonBlocking(outRead.value);
-  NonBlocking(errRead.value);
-  NonBlocking(launchRead.value);
   const auto deadline = std::chrono::steady_clock::now() + request.timeout;
-  bool exceeded = false, childDone = false, forced = false;
+  bool exceeded = false, childDone = false, forced = false, groupVerified = false;
   int status = 0, launchError = 0;
-  while (!childDone || outRead.value >= 0 || errRead.value >= 0 || launchRead.value >= 0) {
+  while (!childDone || outRead.value >= 0 || errRead.value >= 0 || launchRead.value >= 0 ||
+         groupRead.value >= 0) {
     if (!forced && exceeded) {
       result.outcome = ProcessOutcome::OutputLimit;
-      kill(-pid, SIGKILL);
+      if (groupVerified)
+        kill(-pid, SIGKILL);
       kill(pid, SIGKILL);
       forced = true;
     }
     if (!forced && std::chrono::steady_clock::now() >= deadline) {
       result.outcome = ProcessOutcome::TimedOut;
-      kill(-pid, SIGKILL);
+      if (groupVerified)
+        kill(-pid, SIGKILL);
       kill(pid, SIGKILL);
       forced = true;
     }
-    pollfd fds[3]{};
+    pollfd fds[4]{};
     nfds_t size = 0;
-    for (int descriptor : {outRead.value, errRead.value, launchRead.value})
+    for (int descriptor : {outRead.value, errRead.value, launchRead.value, groupRead.value})
       if (descriptor >= 0)
         fds[size++] = {descriptor, POLLIN | POLLHUP, 0};
     if (size)
@@ -360,6 +414,23 @@ ProcessResult Execute(const ProcessRequest& request) {
         launchRead.value = -1;
       }
     }
+    if (groupRead.value >= 0) {
+      char ready = 0;
+      const ssize_t count = read(groupRead.value, &ready, 1);
+      if (count == 1) {
+        groupVerified = ready == 1;
+        if (groupVerified) {
+          close(releaseWrite.value);
+          releaseWrite.value = -1;
+        }
+        close(groupRead.value);
+        groupRead.value = -1;
+      } else if (count == 0 ||
+                 (count < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        close(groupRead.value);
+        groupRead.value = -1;
+      }
+    }
     if (!childDone) {
       const pid_t waited = waitpid(pid, &status, WNOHANG);
       if (waited == pid || (waited < 0 && errno == ECHILD))
@@ -368,7 +439,14 @@ ProcessResult Execute(const ProcessRequest& request) {
   }
   if (!childDone)
     waitpid(pid, &status, 0);
-  if (launchError) {
+  if (releaseWrite.value >= 0) {
+    close(releaseWrite.value);
+    releaseWrite.value = -1;
+  }
+  if (!groupVerified && !forced && !launchError) {
+    result.outcome = ProcessOutcome::LaunchFailed;
+    result.error = "Process group was not verified before launch";
+  } else if (launchError) {
     result.outcome = ProcessOutcome::LaunchFailed;
     result.error = std::strerror(launchError);
   } else if (exceeded)

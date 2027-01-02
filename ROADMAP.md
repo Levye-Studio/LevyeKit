@@ -113,6 +113,9 @@
 
 * [x] Preserve supported CMake sources, selected assets, and recoverable backups
 * [x] Detect project-local headers and native platform boundaries conservatively
+* [x] Gate read-only semantic check and dry-run behind `LEVYE_WITH_EXPERIMENTAL_CONVERTER` (default OFF)
+* [ ] Resume at A07.6.5 with end-to-end validation of the supported release scope
+* [ ] Later release — review semantic publication, recovery and rollback together before enabling automatic migration
 * [ ] Complete graphical, hot-reload, Linux, and Windows acceptance checks
 * [ ] Expand conversion only for verified project layouts and lifecycle patterns
 

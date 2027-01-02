@@ -1,3 +1,5 @@
+#include <set>
+#include "SHA256.hpp"
 #include "ProjectAnalyzer.hpp"
 
 #include <algorithm>
@@ -251,7 +253,8 @@ bool ParseCommands(const std::string& cmake, std::vector<Command>& commands, std
 }
 
 /** @brief Splits simple CMake arguments, rejecting lists and unsupported quoting. */
-bool CMakeArguments(const std::string& body, std::vector<std::string>& arguments) {
+bool CMakeArguments(const std::string& body, std::vector<std::string>& arguments,
+                    bool allowEmpty = false) {
   for (std::size_t i = 0; i < body.size();) {
     if (std::isspace(static_cast<unsigned char>(body[i]))) {
       ++i;
@@ -280,7 +283,7 @@ bool CMakeArguments(const std::string& body, std::vector<std::string>& arguments
              body[i] != '#')
         value += body[i++];
     }
-    if (value.empty() || value.find(';') != std::string::npos ||
+    if ((!allowEmpty && value.empty()) || value.find(';') != std::string::npos ||
         value.find('*') != std::string::npos || value.find('(') != std::string::npos ||
         value.find(')') != std::string::npos)
       return false;
@@ -1256,6 +1259,188 @@ void SummarizeUnsupportedCommands(ConversionAnalysis& result) {
 }
 }  // namespace
 
+
+#ifdef LEVYE_WITH_EXPERIMENTAL_CONVERTER
+// Match only literal nested raylib applications. No evaluation of variables or build scripts.
+bool DiscoverPreviewTarget(const ConversionAnalysis& analysis, PreviewTarget& result,
+                           std::string& error) {
+  using Args = std::vector<std::string>;
+  const auto& root = analysis.projectRoot;
+  auto reject = [&](std::string message) {
+    error = std::move(message);
+    return false;
+  };
+  PreviewTarget t;
+  fs::path dir;
+  bool fetch = false, declared = false, available = false, standard = false, linked = false;
+  for (bool nested : {false, true}) {
+    auto path = dir / "CMakeLists.txt";
+    std::string bytes;
+    std::vector<Command> commands;
+    if (!SafeSource(root, path) || !ReadRegular(root / path, bytes) ||
+        bytes.find("#[") != std::string::npos || !ParseCommands(bytes, commands, error))
+      return reject("Unsafe or unsupported build input " + path.string());
+    (nested ? t.targetDigest : t.rootDigest) = SHA256(bytes);
+    std::string condition;
+    bool conditionalBody = false;
+    for (const auto& command : commands) {
+      Args a;
+      const auto& op = command.name;
+      if (!CMakeArguments(command.body, a, true))
+        return reject("Nonliteral arguments in " + op);
+      if (!nested) {
+        if (!dir.empty())
+          return reject("Unexpected command after application subdirectory");
+        if (op == "cmake_minimum_required" && a == Args{"VERSION", "3.20"})
+          continue;
+        if (op == "project" && t.project.empty() && a.size() == 4 && SafeName(a[0]) &&
+            a == Args{a[0], "LANGUAGES", "C", "CXX"}) {
+          t.project = a[0];
+          continue;
+        }
+        if (op == "include" && !fetch && a == Args{"FetchContent"}) {
+          fetch = true;
+          continue;
+        }
+        if (op == "set" &&
+            (a == Args{"ENV{CMAKE_TLS_VERIFY}", "0"} ||
+             (a.size() == 6 &&
+              (a[0] == "BUILD_EXAMPLES" || a[0] == "BUILD_GAMES" || a[0] == "BUILD_SHARED_LIBS") &&
+              a == Args{a[0], "OFF", "CACHE", "BOOL", "", "FORCE"})))
+          continue;
+        if (op == "fetchcontent_declare" && fetch && !declared &&
+            a == Args{"raylib", "URL",
+                      "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz",
+                      "DOWNLOAD_EXTRACT_TIMESTAMP", "TRUE"}) {
+          declared = true;
+          continue;
+        }
+        if (op == "fetchcontent_makeavailable" && declared && !available && a == Args{"raylib"}) {
+          available = true;
+          continue;
+        }
+        if (op == "add_subdirectory" && available && !t.project.empty() && a.size() == 1 &&
+            std::regex_match(a[0], std::regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*"))) {
+          dir = a[0];
+          continue;
+        }
+        return reject("Unsupported project or dependency declaration: " + op);
+      }
+      if (op == "add_executable" && t.name.empty() && a.size() > 1 && SafeName(a[0]) &&
+          a[0] != "raylib") {
+        t.name = a[0];
+        std::set<std::string> seen;
+        for (size_t i = 1; i < a.size(); ++i) {
+          auto file = dir / a[i];
+          if (!std::regex_match(a[i],
+                                std::regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*[.](cpp|h|hpp)")) ||
+              !SafeSource(root, file) || !seen.insert(file.string()).second)
+            return reject("Unsafe, missing or duplicate target source: " + a[i]);
+          if (file.extension() == ".cpp") {
+            if (!t.source.empty())
+              return reject("Ambiguous translation units");
+            t.source = file;
+          } else
+            t.headers.push_back(file);
+        }
+        continue;
+      }
+      if (t.name.empty())
+        return reject("Expected a literal executable declaration");
+      if (op == "if" && condition.empty() &&
+          (a == Args{"WIN32"} || a == Args{"CMAKE_VERSION", "VERSION_GREATER", "3.12"})) {
+        condition = a.front();
+        conditionalBody = false;
+        continue;
+      }
+      if (op == "endif" && !condition.empty() && conditionalBody && a.empty()) {
+        condition.clear();
+        continue;
+      }
+      if (!condition.empty()) {
+        if (conditionalBody ||
+            !(condition == "WIN32"
+                  ? op == "target_link_libraries" && a == Args{t.name, "PRIVATE", "winmm"}
+                  : op == "set_property" &&
+                        a == Args{"TARGET", t.name, "PROPERTY", "CXX_STANDARD", "20"}))
+          return reject("Unsupported conditional target settings");
+        conditionalBody = true;
+        continue;
+      }
+      if (op == "set_property" && a == Args{"TARGET", t.name, "PROPERTY", "CXX_STANDARD", "20"}) {
+        standard = true;
+        continue;
+      }
+      if (op == "set_property" &&
+          a == Args{"TARGET", t.name, "PROPERTY", "CXX_STANDARD_REQUIRED", "ON"})
+        continue;
+      if (op == "target_link_libraries" && !linked && a == Args{t.name, "PRIVATE", "raylib"}) {
+        linked = true;
+        continue;
+      }
+      return reject("Unsupported or mismatched target declaration: " + op);
+    }
+    if (dir.empty() || !condition.empty())
+      return reject("Incomplete nested application");
+  }
+  if (!linked || !standard || t.source.empty())
+    return reject("Require one C++20 translation unit linked to raylib");
+  result = std::move(t);
+  return true;
+}
+
+void InspectPreviewSources(ConversionAnalysis& result, const std::filesystem::path& source) {
+  ConversionTarget target;
+  target.sources = {source};
+  InspectTargetHeaders(result.projectRoot, target, result);
+}
+
+#endif
+void InspectConversionAssets(ConversionAnalysis& result, const fs::path& assetOverride) {
+  if (!assetOverride.empty()) {
+    // Explicit selection bypasses conventional-name discovery, but still must
+    // stay within the project and contain no symlink components.
+    if (!SafeDirectory(result.projectRoot, assetOverride))
+      result.errors.push_back(
+          "--assets must name an existing, project-relative directory without symlinks.");
+    else
+      result.assetDirectory = assetOverride;
+    return;
+  }
+  std::vector<AssetCandidate> candidates;
+  std::string assetError;
+
+  if (!DiscoverAssets(result.projectRoot, candidates, assetError)) {
+    result.errors.push_back(assetError);
+    return;
+  }
+
+  bool foundAssets = false;
+  // Never follow a conventional-name symlink, even if its destination is a directory.
+  for (const auto& candidate : candidates) {
+    const auto name = candidate.path.generic_string();
+
+    if (fs::is_symlink(candidate.status)) {
+      result.errors.push_back("Asset path is a symlink: " + name);
+      continue;
+    }
+
+    if (!fs::is_directory(candidate.status)) {
+      result.errors.push_back("Asset path is not a directory: " + name);
+      continue;
+    }
+
+    if (foundAssets) {
+      result.errors.push_back(
+          "Multiple asset directories found; use --assets <path> to select one.");
+    } else {
+      result.assetDirectory = candidate.path;
+      foundAssets = true;
+    }
+  }
+  return;
+}
+
 ConversionAnalysis ProjectAnalyzer::Analyze(const fs::path& projectRoot,
                                             const fs::path& assetOverride) {
   ConversionAnalysis result;
@@ -1524,47 +1709,7 @@ ConversionAnalysis ProjectAnalyzer::Analyze(const fs::path& projectRoot,
       result.errors.push_back("Library contains a main() entry point.");
     result.lifecycle = ConversionLifecycle::NoEntryPoint;
   }
-  if (!assetOverride.empty()) {
-    // Explicit selection bypasses conventional-name discovery, but still must
-    // stay within the project and contain no symlink components.
-    if (!SafeDirectory(result.projectRoot, assetOverride))
-      result.errors.push_back(
-          "--assets must name an existing, project-relative directory without symlinks.");
-    else
-      result.assetDirectory = assetOverride;
-    return result;
-  }
-  std::vector<AssetCandidate> candidates;
-  std::string assetError;
-
-  if (!DiscoverAssets(result.projectRoot, candidates, assetError)) {
-    result.errors.push_back(assetError);
-    return result;
-  }
-
-  bool foundAssets = false;
-  // Never follow a conventional-name symlink, even if its destination is a directory.
-  for (const auto& candidate : candidates) {
-    const auto name = candidate.path.generic_string();
-
-    if (fs::is_symlink(candidate.status)) {
-      result.errors.push_back("Asset path is a symlink: " + name);
-      continue;
-    }
-
-    if (!fs::is_directory(candidate.status)) {
-      result.errors.push_back("Asset path is not a directory: " + name);
-      continue;
-    }
-
-    if (foundAssets) {
-      result.errors.push_back(
-          "Multiple asset directories found; use --assets <path> to select one.");
-    } else {
-      result.assetDirectory = candidate.path;
-      foundAssets = true;
-    }
-  }
+  InspectConversionAssets(result, assetOverride);
   return result;
 }
 

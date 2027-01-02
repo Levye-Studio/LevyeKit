@@ -16,10 +16,26 @@
 #include "FileTransaction.hpp"
 #include "ConversionBackup.hpp"
 #include "ProjectAnalyzer.hpp"
+#ifdef LEVYE_WITH_EXPERIMENTAL_CONVERTER
+#include "MigrationPlanner.hpp"
+#include "MigrationProjectGenerator.hpp"
+#include "SemanticFileInventory.hpp"
+#include "SHA256.hpp"
+#include <cstdlib>
+#include <random>
+#include <regex>
+#include <map>
+#endif
 #include "ProjectCMakeMigration.hpp"
 #include "ProjectGenerator.hpp"
 #include "ProjectIDE.hpp"
 #include "ProjectModuleMigration.hpp"
+#ifndef LEVYE_CLI_NO_SEMANTIC_EXECUTION
+#include "SemanticRecoveryClassifier.hpp"
+#include "SemanticRecoveryLifecycle.hpp"
+#include "SemanticRollbackLifecycle.hpp"
+#endif
+
 
 namespace Levye {
 namespace {
@@ -350,6 +366,152 @@ bool ValidateCommitted(const ConversionPlan& plan, const fs::path& root, std::st
   }
   return true;
 }
+
+#ifdef LEVYE_WITH_EXPERIMENTAL_CONVERTER
+int PreviewSemantic(ConversionAnalysis a, const fs::path& framework, const fs::path& assets,
+                    bool check) {
+  using namespace LevyeCLI;
+  auto deny = [](const std::string& reason) {
+    std::cerr << "[Levye] Semantic preview refused: " << reason << '\n';
+    return 1;
+  };
+  for (const auto& e : a.errors)
+    if (!e.starts_with("Unsupported CMake command: ") &&
+        !e.starts_with("Unsupported CMake set() expression") &&
+        !e.starts_with("Expected one literal C++ project") &&
+        !e.starts_with("Supported projects must explicitly") &&
+        !e.starts_with("No supported CMake project name") &&
+        !e.starts_with("Expected exactly one executable") &&
+        !e.starts_with("Unsupported arguments in CMake command "))
+      return deny(e);
+  const auto root = a.projectRoot;
+  for (const auto& entry : fs::directory_iterator(root))
+    if (entry.path().filename().string().starts_with(".levye-convert-backup"))
+      return deny("Review existing conversion backup evidence first.");
+  PreviewTarget target;
+  std::string reason;
+  if (!DiscoverPreviewTarget(a, target, reason))
+    return deny(reason);
+  a.errors.clear();
+  InspectPreviewSources(a, target.source);
+  InspectConversionAssets(a, assets);
+  if (!SafeMissing(root / target.source.parent_path() / "raylib.h"))
+    return deny("Local raylib.h could shadow the reviewed dependency.");
+  if (!a.errors.empty())
+    return deny(a.errors.front());
+  const auto temp = fs::canonical(fs::temp_directory_path());
+  auto outside = [&](const fs::path& p) {
+    auto rel = p.lexically_relative(root);
+    return !rel.empty() && *rel.begin() == "..";
+  };
+  if (!outside(temp))
+    return deny("Temporary directory must be outside the project.");
+  ClangSemanticRequest request;
+  request.projectRoot = root;
+  request.source = root / target.source;
+  request.compiler = DiscoverClangExecutable().value_or(fs::path{});
+  if (request.compiler.empty())
+    return deny("Supported Clang 16-25 required.");
+  const char* home = std::getenv("HOME");
+  if (!home || !fs::path(home).is_absolute())
+    return deny("Cannot locate reviewed raylib cache.");
+  const auto include = fs::path(home) / ".cache/levye/dependencies/raylib/6.2/source/src";
+  std::string digest;
+  auto validDependency = [&] {
+    std::string header;
+    if (!fs::exists(include) || fs::canonical(include) != include || !outside(include) ||
+        !ReadRegular(include / "raylib.h", header))
+      return false;
+    if (!digest.empty())
+      return SHA256(header) == digest;
+    std::istringstream lines(header);
+    std::map<std::string, std::string> versions;
+    const std::regex define(
+        R"(^\s*#\s*define\s+(RAYLIB_VERSION(?:_MAJOR|_MINOR|_PATCH)?)\s+(\S+)\s*$)");
+    for (std::string line; std::getline(lines, line);) {
+      std::smatch m;
+      if (std::regex_match(line, m, define) && !versions.emplace(m[1].str(), m[2].str()).second)
+        return false;
+    }
+    if (versions["RAYLIB_VERSION"] != "\"6.2\"" || versions["RAYLIB_VERSION_MAJOR"] != "6" ||
+        versions["RAYLIB_VERSION_MINOR"] != "2" || versions["RAYLIB_VERSION_PATCH"] != "0")
+      return false;
+    digest = SHA256(header);
+    return true;
+  };
+  if (!validDependency())
+    return deny("Expected reviewed raylib 6.2 header in " + include.string());
+  request.includeDirectories = {include};
+  auto semantic = AnalyzeWithClang(request);
+  if (!semantic.success)
+    return deny(semantic.error + " " + semantic.diagnostics);
+  std::map<fs::path, std::string> inputs;
+  for (const auto& [path, hash] : semantic.model.quotedHeaderSha256)
+    inputs.emplace(path, hash);
+  if (inputs[include / "raylib.h"] != digest)
+    return deny("Missing verified raylib include");
+  for (const auto& h : target.headers)
+    if (!inputs.contains(root / h) || !SafeMissing(root / h.parent_path() / "raylib.h"))
+      return deny("Header registration or dependency mismatch: " + h.string());
+  if (inputs.size() != target.headers.size() + 1)
+    return deny("Unexpected header dependency");
+  auto identity = ResolveSemanticIdentities(request, semantic.model);
+  if (!identity.error.empty())
+    return deny(identity.error);
+  auto plan = PlanNativeMigration(request, a, semantic.model, identity);
+  if (plan.projectName != target.project || plan.targetName != target.name)
+    return deny("Static project and application identities disagree");
+  if (plan.readiness != MigrationReadiness::IsolatedGenerationReady)
+    return deny(plan.blockers.empty() ? "Lifecycle requires manual review" : plan.blockers.front());
+  auto source = GenerateMigrationSource(plan);
+  if (!source.success)
+    return deny(source.error);
+  std::random_device random;
+  auto path = temp / ("levye-preview-" + std::to_string(random()) + "-" + std::to_string(random()));
+  if (!fs::create_directory(path))
+    return deny("Cannot reserve private preview directory.");
+  struct Workspace {
+    fs::path path;
+    ~Workspace() {
+      std::error_code ec;
+      fs::remove_all(path, ec);
+    }
+  } workspace{path};
+  fs::permissions(path, fs::perms::owner_all);
+  auto generated = path / "project";
+  auto project =
+      GenerateMigrationProject(plan, source, generated, framework / "Templates/Default", framework);
+  if (!project.success)
+    return deny(project.error);
+  auto snapshot = CaptureSemanticFreshness(plan, root, generated);
+  std::string error;
+  if (!snapshot.error.empty())
+    return deny(snapshot.error);
+  if (!ValidateDestinations(root, snapshot.inventory.writes, error) ||
+      !RevalidateSemanticFreshness(plan, snapshot, error))
+    return deny(error);
+  PreviewTarget current;
+  if (!DiscoverPreviewTarget(a, current, reason) || current != target || !validDependency())
+    return deny("Build or dependency evidence changed.");
+  std::cout << "[Levye] Semantic migration preview (publication disabled)\n";
+  std::cout << "Target " << target.name << " from " << target.source << '\n';
+  for (auto& w : plan.warnings)
+    std::cout << "Warning: " << w << '\n';
+  for (auto& w : project.warnings)
+    std::cout << "Warning: " << w << '\n';
+  for (auto& op : plan.hostOperations)
+    std::cout << op << '\n';
+  for (auto& file : snapshot.inventory.writes)
+    std::cout << (file.allowReplace ? "MODIFY " : "CREATE ") << file.path.lexically_relative(root)
+              << '\n';
+  std::cout << "PRESERVE " << plan.source << " and assets in " << plan.assetDirectory << '\n';
+  for (auto& h : plan.headerSha256)
+    std::cout << "PRESERVE " << h.first << '\n';
+  for (auto& f : snapshot.inventory.preserved)
+    std::cout << "PRESERVE " << f << '\n';
+  return check ? 2 : 0;
+}
+#endif
 }  // namespace
 
 int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& frameworkRoot,
@@ -423,6 +585,20 @@ int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& fr
                                                         : analysis.requestedRaylibVersion)
             << "; converted projects use LevyeKit raylib 6.2. Review API compatibility.\n";
   if (!analysis.CanConvert()) {
+    try {
+      if ((check || dryRun) && !analysis.projectRoot.empty() &&
+          !analysis.requestedRaylibVersion.empty()) {
+#ifdef LEVYE_WITH_EXPERIMENTAL_CONVERTER
+        return PreviewSemantic(analysis, frameworkRoot, assetOverride, check);
+#else
+        std::cerr << "[Levye] Experimental semantic preview is disabled. Configure with "
+                     "-DLEVYE_WITH_EXPERIMENTAL_CONVERTER=ON for preview only.\n";
+#endif
+      }
+    } catch (const std::exception& e) {
+      std::cerr << "[Levye] Semantic preview refused: " << e.what() << '\n';
+      return 1;
+    }
     for (const auto& error : analysis.errors)
       std::cerr << "[Levye] Unsupported: " << error << '\n';
     std::cout << "[Levye] Adapter workflow: preserve the original build and sources; "
@@ -471,7 +647,7 @@ int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& fr
   }
   std::string error;
   fs::path backup;
-  if (!SaveConversionBackup(analysis.projectRoot, plan.files, backup, error)) {
+  if (!SaveConversionBackup(analysis.projectRoot, plan.files, backup, error, BackupOwner::Strict)) {
     if (!backup.empty()) {
       std::error_code cleanupError;
       fs::remove_all(backup, cleanupError);
@@ -502,6 +678,57 @@ int ConvertCommand::Execute(const fs::path& projectDirectory, const fs::path& fr
 
 int ConvertCommand::Rollback(const fs::path& projectDirectory) {
   std::string error;
+  fs::path selectedBackup;
+  BackupOwnershipState owner = BackupOwnershipState::Invalid;
+  if (!SelectRollbackRoute(projectDirectory, selectedBackup, owner, error)) {
+    std::cerr << "[Levye] Rollback failed: " << error << '\n';
+    return 1;
+  }
+  if (owner == BackupOwnershipState::SemanticOwned) {
+#ifdef LEVYE_CLI_NO_SEMANTIC_EXECUTION
+    std::cerr << "[Levye] Semantic rollback and recovery unavailable. Backup retained.\n";
+    return 1;
+#else
+    const auto trustedRoot = fs::canonical(projectDirectory);
+    const auto classified = LevyeCLI::ClassifySemanticRecovery(trustedRoot, selectedBackup);
+    if (classified.state == LevyeCLI::SemanticRecoveryState::Completed ||
+        classified.state == LevyeCLI::SemanticRecoveryState::SemanticRollbackStarted ||
+        classified.state == LevyeCLI::SemanticRecoveryState::SemanticRollbackCompleted) {
+      const auto plan = LevyeCLI::PlanCompletedSemanticRollback(trustedRoot, selectedBackup);
+      const auto result = LevyeCLI::RollbackCompletedSemanticPublication(plan);
+      if (result.alreadyCompleted) {
+        std::cout << "[Levye] Semantic conversion already rolled back. Backup retained.\n";
+        return 0;
+      }
+      if (!result.success) {
+        std::cerr << "[Levye] Semantic rollback failed: " << result.error << '\n';
+        return 1;
+      }
+      std::cout << "[Levye] Semantic conversion rolled back. Backup retained.\n";
+      return 0;
+    }
+    if (classified.state == LevyeCLI::SemanticRecoveryState::StartedIncomplete ||
+        classified.state == LevyeCLI::SemanticRecoveryState::RecoveryStartedIncomplete ||
+        classified.state == LevyeCLI::SemanticRecoveryState::RecoveryCompleted) {
+      const auto result = LevyeCLI::RecoverSemanticPublication(trustedRoot, selectedBackup);
+      if (result.alreadyCompleted) {
+        std::cout
+            << "[Levye] Interrupted semantic publication already recovered. Backup retained.\n";
+        return 0;
+      }
+      if (!result.success) {
+        std::cerr << "[Levye] Semantic recovery failed: " << result.error << '\n';
+        return 1;
+      }
+      std::cout << "[Levye] Interrupted semantic publication recovered. Backup retained.\n";
+      return 0;
+    }
+    std::cerr << "[Levye] Semantic rollback refused: "
+              << (classified.reason.empty() ? "transaction is not eligible" : classified.reason)
+              << '\n';
+    return 1;
+#endif
+  }
   if (!RollbackConversion(projectDirectory, error)) {
     std::cerr << "[Levye] Rollback failed: " << error << '\n';
     return 1;

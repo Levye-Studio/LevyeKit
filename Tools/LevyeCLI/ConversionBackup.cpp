@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -15,6 +17,13 @@
 #include <vector>
 
 #include "SHA256.hpp"
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace Levye {
 namespace {
@@ -204,10 +213,280 @@ bool Marker(const fs::path& path) {
   return WriteRegular(path, "levye-convert-rollback-v1\n");
 }
 
+bool Exclusive(const fs::path& path, std::string_view bytes) {
+#if defined(_WIN32)
+  const auto handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE)
+    return false;
+  DWORD count = 0;
+  const bool written =
+      bytes.size() <= MAXDWORD &&
+      WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) &&
+      count == bytes.size();
+  return CloseHandle(handle) && written;
+#else
+  const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  if (fd < 0)
+    return false;
+  std::size_t offset = 0;
+  while (offset < bytes.size()) {
+    const auto count = write(fd, bytes.data() + offset, bytes.size() - offset);
+    if (count <= 0) {
+      close(fd);
+      return false;
+    }
+    offset += static_cast<std::size_t>(count);
+  }
+  return close(fd) == 0;
+#endif
+}
+
+std::string Intent(BackupOwner owner, const std::string& transaction, const fs::path& root,
+                   const fs::path& backup) {
+  std::ostringstream out;
+  out << "levye-backup-owner-intent-v1\n"
+      << (owner == BackupOwner::Strict ? "strict" : "semantic") << '\n'
+      << transaction << '\n'
+      << std::quoted(root.generic_string()) << '\n'
+      << std::quoted(backup.generic_string()) << '\n';
+  return out.str();
+}
+
+std::string Completion(const std::string& transaction, const std::string& manifest,
+                       const std::string& intent) {
+  return "levye-backup-owner-complete-v1\n" + transaction + '\n' + SHA256(manifest) + '\n' +
+         SHA256(intent) + '\n';
+}
+
+bool SafeBackupIdentity(const fs::path& trustedRoot, const fs::path& backup, fs::path& root,
+                        fs::path& selected) {
+  std::error_code ec;
+  if (!fs::is_directory(fs::symlink_status(trustedRoot, ec)) || ec ||
+      !fs::is_directory(fs::symlink_status(backup, ec)) || ec)
+    return false;
+  root = fs::canonical(trustedRoot, ec);
+  if (ec || root != trustedRoot.lexically_normal() ||
+      backup.parent_path().lexically_normal() != root ||
+      fs::canonical(backup.parent_path(), ec) != root || ec)
+    return false;
+  selected = root / backup.filename();
+  std::uint64_t number = 0;
+  return BackupNumber(backup.filename().string(), number) &&
+         fs::canonical(backup, ec) == selected && !ec;
+}
+
+bool ParseIntent(const std::string& bytes, BackupOwner& owner, std::string& transaction,
+                 fs::path& root, fs::path& backup) {
+  std::istringstream in(bytes);
+  std::string version, kind, rootText, backupText;
+  if (!std::getline(in, version) || version != "levye-backup-owner-intent-v1" ||
+      !std::getline(in, kind) || (kind != "strict" && kind != "semantic") ||
+      !std::getline(in, transaction) || !ValidDigest(transaction) ||
+      !(in >> std::quoted(rootText)) || in.get() != '\n' || !(in >> std::quoted(backupText)) ||
+      in.get() != '\n' || in.peek() != EOF)
+    return false;
+  owner = kind == "strict" ? BackupOwner::Strict : BackupOwner::Semantic;
+  root = rootText;
+  backup = backupText;
+  return Intent(owner, transaction, root, backup) == bytes;
+}
+
+bool ParseCompletion(const std::string& bytes, const std::string& transaction,
+                     const std::string& manifest, const std::string& intent) {
+  return bytes == Completion(transaction, manifest, intent);
+}
+
 }  // namespace
 
+BackupOwnershipResult ClassifyBackupOwnership(const fs::path& trustedRoot, const fs::path& backup) {
+  fs::path root, selected;
+  if (!SafeBackupIdentity(trustedRoot, backup, root, selected))
+    return {BackupOwnershipState::Invalid, {}, {}, "Unsafe root or backup identity"};
+  auto presence = [&](const fs::path& path, bool& exists) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    if (ec == std::errc::no_such_file_or_directory) {
+      exists = false;
+      return true;
+    }
+    if (ec || !fs::is_regular_file(status))
+      return false;
+    exists = true;
+    return true;
+  };
+  bool intentPresent = false, completePresent = false, semanticPresent = false;
+  bool publicationStarted = false, publicationComplete = false;
+  bool recoveryStarted = false, recoveryComplete = false;
+  bool rollbackStarted = false, rollbackComplete = false;
+  bool semanticRollbackStarted = false, semanticRollbackComplete = false;
+  if (!presence(backup / "owner.intent", intentPresent) ||
+      !presence(backup / "owner.complete", completePresent) ||
+      !presence(backup / "semantic.meta", semanticPresent) ||
+      !presence(backup / "publication.started", publicationStarted) ||
+      !presence(backup / "publication.complete", publicationComplete) ||
+      !presence(backup / "recovery.started", recoveryStarted) ||
+      !presence(backup / "recovery.complete", recoveryComplete) ||
+      !presence(backup / "rollback.started", rollbackStarted) ||
+      !presence(backup / "rollback.complete", rollbackComplete) ||
+      !presence(backup / "semantic-rollback.started", semanticRollbackStarted) ||
+      !presence(backup / "semantic-rollback.complete", semanticRollbackComplete))
+    return {BackupOwnershipState::Invalid, {}, {}, "Unsafe ownership evidence object"};
+  // Unknown owner records are ambiguous, not ignorable alternate claims.
+  std::error_code ec;
+  for (fs::directory_iterator it(backup, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto name = it->path().filename().string();
+    if (name.starts_with("owner.") && name != "owner.intent" && name != "owner.complete")
+      return {BackupOwnershipState::Ambiguous, {}, {}, "Additional ownership record"};
+  }
+  if (ec)
+    return {BackupOwnershipState::Invalid, {}, {}, "Cannot inspect backup ownership"};
+  const bool publicationPresent = publicationStarted || publicationComplete;
+  const bool recoveryPresent = recoveryStarted || recoveryComplete;
+  const bool semanticRollbackPresent = semanticRollbackStarted || semanticRollbackComplete;
+  const bool semanticEvidence =
+      semanticPresent || publicationPresent || recoveryPresent || semanticRollbackPresent;
+  if (rollbackStarted || rollbackComplete) {
+    std::string marker;
+    if ((rollbackComplete && !rollbackStarted) ||
+        (rollbackStarted && (!ReadRegular(backup / "rollback.started", marker) ||
+                             marker != "levye-convert-rollback-v1\n")) ||
+        (rollbackComplete && (!ReadRegular(backup / "rollback.complete", marker) ||
+                              marker != "levye-convert-rollback-v1\n")))
+      return {BackupOwnershipState::Invalid, {}, {}, "Invalid rollback marker"};
+  }
+  std::vector<Record> records;
+  const bool manifestValid = ReadManifest(backup, records);
+  if (manifestValid) {
+    std::set<std::string> names, folded;
+    for (const auto& record : records) {
+      const auto path = record.relative.generic_string();
+      if (path != record.relative.lexically_normal().generic_string() ||
+          path.find("//") != std::string::npos || path.find('\\') != std::string::npos ||
+          path.find(':') != std::string::npos ||
+          !NoSymlinkComponents(backup, fs::path("original") / record.relative) ||
+          !names.insert(path).second)
+        return {BackupOwnershipState::Invalid, {}, {}, "Unsafe v2 record path"};
+      std::string lower = path;
+      std::transform(lower.begin(), lower.end(), lower.begin(),
+                     [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+      if (!folded.insert(lower).second)
+        return {BackupOwnershipState::Ambiguous, {}, {}, "Aliased v2 record paths"};
+      for (const auto& other : folded)
+        if (other != lower && (other.starts_with(lower + "/") || lower.starts_with(other + "/")))
+          return {BackupOwnershipState::Ambiguous, {}, {}, "Conflicting v2 record paths"};
+    }
+  }
+  if (!intentPresent && !completePresent) {
+    if (semanticEvidence)
+      return {BackupOwnershipState::Ambiguous, {}, {}, "Unmarked backup has semantic evidence"};
+    bool manifestPresent = false, sidecarPresent = false;
+    if (!presence(backup / "manifest.txt", manifestPresent) ||
+        !presence(backup / "manifest.sha256", sidecarPresent))
+      return {BackupOwnershipState::Invalid, {}, {}, "Unsafe v2 evidence object"};
+    if (!manifestValid && (manifestPresent || sidecarPresent))
+      return {BackupOwnershipState::Invalid, {}, {}, "Unmarked v2 evidence is corrupt"};
+    return {manifestValid ? BackupOwnershipState::LegacyUnmarked : BackupOwnershipState::Incomplete,
+            {},
+            {},
+            manifestValid ? "Unmarked v2 backup" : "No complete v2 evidence"};
+  }
+  if (!intentPresent)
+    return {BackupOwnershipState::Invalid, {}, {}, "Completion without owner intent"};
+  std::string intentBytes;
+  BackupOwner owner;
+  std::string transaction;
+  fs::path recordedRoot, recordedBackup;
+  if (!ReadRegular(backup / "owner.intent", intentBytes) ||
+      !ParseIntent(intentBytes, owner, transaction, recordedRoot, recordedBackup) ||
+      recordedRoot != root || recordedBackup != selected)
+    return {BackupOwnershipState::Invalid, {}, {}, "Invalid owner intent identity"};
+  if (owner == BackupOwner::Strict && semanticEvidence)
+    return {
+        BackupOwnershipState::Ambiguous, {}, {}, "Strict owner conflicts with semantic evidence"};
+  if (!completePresent)
+    return {BackupOwnershipState::Incomplete, transaction, {}, "Owner completion missing"};
+  if (!manifestValid)
+    return {BackupOwnershipState::Invalid, transaction, {}, "V2 manifest is invalid"};
+  std::string manifest, completeBytes;
+  if (!ReadRegular(backup / "manifest.txt", manifest) ||
+      !ReadRegular(backup / "owner.complete", completeBytes) ||
+      !ParseCompletion(completeBytes, transaction, manifest, intentBytes))
+    return {BackupOwnershipState::Invalid, transaction, {}, "Owner completion mismatch"};
+  if (owner == BackupOwner::Semantic && semanticPresent) {
+    std::string metadata, version, metadataTransaction, metadataRoot, metadataManifest;
+    std::string inventoryDigest, migrationDigest;
+    std::istringstream in;
+    if (!ReadRegular(backup / "semantic.meta", metadata))
+      return {BackupOwnershipState::Invalid, transaction, {}, "Unreadable semantic metadata"};
+    in.str(metadata);
+    if (!std::getline(in, version) || version != "levye-semantic-recovery-v1" ||
+        !std::getline(in, metadataTransaction) || !(in >> std::quoted(metadataRoot)) ||
+        in.get() != '\n' || !std::getline(in, metadataManifest) ||
+        !std::getline(in, inventoryDigest) || !std::getline(in, migrationDigest) ||
+        in.peek() != EOF || !ValidDigest(inventoryDigest) || !ValidDigest(migrationDigest) ||
+        metadataTransaction != transaction || metadataRoot != root.generic_string() ||
+        metadataManifest != SHA256(manifest) ||
+        inventoryDigest != SHA256(std::string_view(manifest).substr(
+                               std::string_view("levye-convert-backup-v2\n").size())))
+      return {
+          BackupOwnershipState::Invalid, transaction, {}, "Semantic identity disagrees with owner"};
+    std::ostringstream canonicalMetadata;
+    canonicalMetadata << "levye-semantic-recovery-v1\n"
+                      << metadataTransaction << '\n'
+                      << std::quoted(metadataRoot) << '\n'
+                      << metadataManifest << '\n'
+                      << inventoryDigest << '\n'
+                      << migrationDigest << '\n';
+    if (canonicalMetadata.str() != metadata)
+      return {BackupOwnershipState::Invalid,
+              transaction,
+              {},
+              "Semantic metadata encoding is noncanonical"};
+    const auto metadataDigest = SHA256(metadata);
+    auto markerMatches = [&](const char* name, const char* version, const char* phase,
+                             bool present) {
+      if (!present)
+        return true;
+      std::string actual;
+      const std::string expected = std::string(version) + '\n' + phase + '\n' + transaction + '\n' +
+                                   SHA256(manifest) + '\n' + metadataDigest + '\n';
+      return ReadRegular(backup / name, actual) && actual == expected;
+    };
+    if (!markerMatches("publication.started", "levye-semantic-publication-v1", "started",
+                       publicationStarted) ||
+        !markerMatches("publication.complete", "levye-semantic-publication-v1", "complete",
+                       publicationComplete) ||
+        !markerMatches("recovery.started", "levye-semantic-recovery-marker-v1", "started",
+                       recoveryStarted) ||
+        !markerMatches("recovery.complete", "levye-semantic-recovery-marker-v1", "complete",
+                       recoveryComplete) ||
+        !markerMatches("semantic-rollback.started", "levye-semantic-rollback-marker-v1", "started",
+                       semanticRollbackStarted) ||
+        !markerMatches("semantic-rollback.complete", "levye-semantic-rollback-marker-v1",
+                       "complete", semanticRollbackComplete) ||
+        (publicationComplete && !publicationStarted) || (recoveryComplete && !recoveryStarted) ||
+        (recoveryPresent && (!publicationStarted || publicationComplete)) ||
+        (semanticRollbackComplete && !semanticRollbackStarted) ||
+        (semanticRollbackPresent &&
+         (!publicationComplete || recoveryPresent || rollbackStarted || rollbackComplete)))
+      return {BackupOwnershipState::Invalid, transaction, {}, "Invalid semantic marker evidence"};
+  }
+  if (owner == BackupOwner::Semantic && !semanticPresent &&
+      (publicationPresent || recoveryPresent || semanticRollbackPresent))
+    return {BackupOwnershipState::Invalid, transaction, {}, "Semantic marker has no metadata"};
+  if (owner == BackupOwner::Semantic && (rollbackStarted || rollbackComplete))
+    return {BackupOwnershipState::Ambiguous, transaction, SHA256(manifest),
+            "Semantic owner conflicts with strict rollback evidence"};
+  return {owner == BackupOwner::Strict ? BackupOwnershipState::StrictOwned
+                                       : BackupOwnershipState::SemanticOwned,
+          transaction,
+          SHA256(manifest),
+          {}};
+}
+
 bool SaveConversionBackup(const fs::path& root, const std::vector<PendingFile>& files,
-                          fs::path& backup, std::string& error) {
+                          fs::path& backup, std::string& error, BackupOwner owner) {
   std::vector<BackupCandidate> candidates;
   if (!DiscoverBackups(root, candidates, error))
     return false;
@@ -232,6 +511,22 @@ bool SaveConversionBackup(const fs::path& root, const std::vector<PendingFile>& 
       return false;
     }
     ++number;
+  }
+  fs::path canonicalRoot, canonicalBackup;
+  if (!SafeBackupIdentity(root, backup, canonicalRoot, canonicalBackup)) {
+    error = "Unsafe new backup identity";
+    return false;
+  }
+  std::random_device random;
+  std::string seed;
+  for (int i = 0; i < 8; ++i)
+    seed += std::to_string(random()) + ':';
+  const auto transaction = SHA256(seed);
+  const auto intent = Intent(owner, transaction, canonicalRoot, canonicalBackup);
+  if (!Exclusive(backup / "owner.intent", intent) || !ReadRegular(backup / "owner.intent", seed) ||
+      seed != intent) {
+    error = "Cannot establish backup owner intent";
+    return false;
   }
   std::ostringstream manifest;
   manifest << "levye-convert-backup-v2\n";
@@ -264,7 +559,71 @@ bool SaveConversionBackup(const fs::path& root, const std::vector<PendingFile>& 
     error = "Cannot write conversion backup manifest.";
     return false;
   }
+  std::vector<Record> verifiedRecords;
+  std::string verifiedManifest, verifiedIntent, verifiedCompletion;
+  const auto completion = Completion(transaction, text, intent);
+  if (!ReadManifest(backup, verifiedRecords) ||
+      !ReadRegular(backup / "manifest.txt", verifiedManifest) || verifiedManifest != text ||
+      !ReadRegular(backup / "owner.intent", verifiedIntent) || verifiedIntent != intent ||
+      !Exclusive(backup / "owner.complete", completion) ||
+      !ReadRegular(backup / "owner.complete", verifiedCompletion) ||
+      verifiedCompletion != completion) {
+    error = "Cannot finalize verified backup ownership";
+    return false;
+  }
   return true;
+}
+
+bool SelectRollbackRoute(const fs::path& root, fs::path& selectedBackup,
+                         BackupOwnershipState& owner, std::string& error) {
+  selectedBackup.clear();
+  std::error_code ec;
+  if (fs::is_symlink(fs::symlink_status(root, ec)) || ec) {
+    error = "Project root is a symlink or cannot be inspected.";
+    return false;
+  }
+  const auto projectRoot = fs::canonical(root, ec);
+  if (ec || !fs::is_directory(projectRoot)) {
+    error = "Project root is missing or unsafe.";
+    return false;
+  }
+  std::vector<BackupCandidate> candidates;
+  if (!DiscoverBackups(projectRoot, candidates, error))
+    return false;
+  bool completedStrict = false;
+  for (const auto& candidate : candidates) {
+    const auto ownership = ClassifyBackupOwnership(projectRoot, candidate.second);
+    if (ownership.state == BackupOwnershipState::SemanticOwned) {
+      selectedBackup = candidate.second;
+      owner = ownership.state;
+      return true;
+    }
+    if (ownership.state != BackupOwnershipState::StrictOwned &&
+        ownership.state != BackupOwnershipState::LegacyUnmarked) {
+      error = "Backup ownership is incomplete, invalid or ambiguous: " + candidate.second.string() +
+              ": " + ownership.reason;
+      return false;
+    }
+    std::vector<Record> records;
+    bool started = false, complete = false;
+    if (!ReadValidBackup(candidate.second, records, started, complete)) {
+      error = "Conversion backup evidence is invalid: " + candidate.second.string();
+      return false;
+    }
+    if (complete) {
+      completedStrict = true;
+      continue;
+    }
+    selectedBackup = candidate.second;
+    owner = ownership.state;
+    return true;
+  }
+  if (completedStrict) {
+    owner = BackupOwnershipState::StrictOwned;
+    return true;
+  }
+  error = "No valid, active conversion backup was found.";
+  return false;
 }
 
 bool RollbackConversion(const fs::path& root, std::string& error) {
@@ -286,15 +645,25 @@ bool RollbackConversion(const fs::path& root, std::string& error) {
   bool started = false;
   bool found = false, completed = false;
   fs::path backup;
-  // A valid completed backup is only an idempotency check. Search older entries for
-  // the latest active conversion, skipping corrupt entries without trusting their contents.
+  // A completed strict rollback is only an idempotency check. Never cross an
+  // uncertain or semantic-owned backup to select an older strict transaction.
   for (const auto& candidate : candidates) {
+    const auto ownership = ClassifyBackupOwnership(projectRoot, candidate.second);
+    if (ownership.state == BackupOwnershipState::SemanticOwned) {
+      error = "Semantic backup requires explicit semantic recovery: " + candidate.second.string();
+      return false;
+    }
+    if (ownership.state != BackupOwnershipState::StrictOwned &&
+        ownership.state != BackupOwnershipState::LegacyUnmarked) {
+      error = "Backup ownership is incomplete, invalid or ambiguous: " + candidate.second.string() +
+              ": " + ownership.reason;
+      return false;
+    }
     std::vector<Record> candidateRecords;
     bool candidateStarted = false, candidateComplete = false;
     if (!ReadValidBackup(candidate.second, candidateRecords, candidateStarted, candidateComplete)) {
-      std::cerr << "[Levye] Warning: Ignoring invalid conversion backup: " << candidate.second
-                << '\n';
-      continue;
+      error = "Conversion backup evidence is invalid: " + candidate.second.string();
+      return false;
     }
     if (candidateComplete) {
       if (!completed)

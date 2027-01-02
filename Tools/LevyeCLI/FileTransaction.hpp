@@ -23,6 +23,8 @@ enum class TransactionFailurePoint { None, BeforeBackup, AfterBackup, BeforeInst
 struct TransactionFailureInjection {
   TransactionFailurePoint point = TransactionFailurePoint::None;
   std::size_t fileIndex = 0;
+  /** @brief Optional disposable-fixture barrier after one successful installation. */
+  std::function<void(std::size_t)> afterInstall;
 };
 
 /** @brief Stages files, installs them, and rolls back recoverable failures.

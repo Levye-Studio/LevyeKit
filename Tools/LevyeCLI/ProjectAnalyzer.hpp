@@ -82,6 +82,23 @@ struct ConversionAnalysis {
   }
 };
 
+#ifdef LEVYE_WITH_EXPERIMENTAL_CONVERTER
+struct PreviewTarget {
+  std::string project, name;
+  std::filesystem::path source;
+  std::vector<std::filesystem::path> headers;
+  std::string rootDigest, targetDigest;
+  bool operator==(const PreviewTarget&) const = default;
+};
+
+bool DiscoverPreviewTarget(const ConversionAnalysis& analysis, PreviewTarget& target,
+                           std::string& error);
+
+void InspectPreviewSources(ConversionAnalysis& result, const std::filesystem::path& source);
+#endif
+void InspectConversionAssets(ConversionAnalysis& result,
+                             const std::filesystem::path& assetOverride);
+
 /** @brief Inspects a CMake project without changing its files. */
 class ProjectAnalyzer {
  public:

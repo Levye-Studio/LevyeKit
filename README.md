@@ -151,6 +151,29 @@ See the [CLI reference](Docs/CLI.md) for options, examples and limitations.
 The v0.6.5 converter work remains in development; native platform integrations
 and custom game lifecycles require manual adaptation.
 
+### Experimental semantic preview
+
+`LEVYE_WITH_EXPERIMENTAL_CONVERTER` defaults to `OFF`. To enable it for the CLI:
+
+```sh
+cmake -S . -B Build/Debug -DCMAKE_BUILD_TYPE=Debug -DLEVYE_WITH_EXPERIMENTAL_CONVERTER=ON
+cmake --build Build/Debug --target levye
+Targets/Debug/bin/levye convert /path/to/project --check
+Targets/Debug/bin/levye convert /path/to/project --dry-run
+```
+
+Strict conversion stays first. The experimental path checks one literal nested
+C++20 raylib executable with one translation unit, registered local headers and
+a supported frame loop. It recognizes the reviewed CMake 3.20 FetchContent
+layout for raylib 5.5 and needs Clang 16–25 and cached LevyeKit raylib 6.2
+headers. It does not run project CMake or fetch dependencies.
+
+Preview uses temporary output outside the project. An eligible check exits 2,
+a successful dry run exits 0, and refusal exits 1. Use `--assets <relative-path>`
+to select an existing asset directory. Preview leaves project files unchanged.
+Automatic semantic conversion and publication are deferred. The CLI supports
+strict rollback and refuses semantic backup execution in either build.
+
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Optional Modules

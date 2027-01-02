@@ -233,6 +233,8 @@ bool CommitFiles(const fs::path& projectRoot, const std::vector<PendingFile>& fi
       }
 
       entry.installed = true;
+      if (injection && injection->afterInstall)
+        injection->afterInstall(i);
 
       if (ShouldFail(injection, TransactionFailurePoint::AfterInstall, i)) {
         error = "Injected failure after install.";

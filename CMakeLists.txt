@@ -882,6 +882,8 @@ if(LEVYE_BUILD_TOOLS)
 # CLI
 # ---------------------------------------------------------------------------
 
+option(LEVYE_WITH_EXPERIMENTAL_CONVERTER "Enable read-only semantic converter previews" OFF)
+
 add_executable(
     levye
     Tools/LevyeCLI/Main.cpp
@@ -904,12 +906,6 @@ add_executable(
     Tools/LevyeCLI/ConversionBackup.cpp
     Tools/LevyeCLI/ProjectAnalyzer.cpp
     Tools/LevyeCLI/CMakeFileAPI.cpp
-    Tools/LevyeCLI/NativeProcess.cpp
-    Tools/LevyeCLI/ClangSemanticAnalyzer.cpp
-    Tools/LevyeCLI/SemanticIdentity.cpp
-    Tools/LevyeCLI/MigrationPlanner.cpp
-    Tools/LevyeCLI/MigrationSourceGenerator.cpp
-    Tools/LevyeCLI/MigrationProjectGenerator.cpp
 
     Levye/Project/ProjectConfig.cpp
     Levye/Project/ProjectLoader.cpp
@@ -921,6 +917,20 @@ add_executable(
     Tools/LevyeCLI/Export/WebExporter.cpp
     Tools/LevyeCLI/Export/AndroidSigning.cpp
 )
+
+target_compile_definitions(levye PRIVATE LEVYE_CLI_NO_SEMANTIC_EXECUTION=1)
+if(LEVYE_WITH_EXPERIMENTAL_CONVERTER)
+    target_compile_definitions(levye PRIVATE LEVYE_WITH_EXPERIMENTAL_CONVERTER=1)
+    target_sources(levye PRIVATE
+        Tools/LevyeCLI/NativeProcess.cpp
+        Tools/LevyeCLI/ClangSemanticAnalyzer.cpp
+        Tools/LevyeCLI/SemanticIdentity.cpp
+        Tools/LevyeCLI/MigrationPlanner.cpp
+        Tools/LevyeCLI/MigrationSourceGenerator.cpp
+        Tools/LevyeCLI/MigrationProjectGenerator.cpp
+        Tools/LevyeCLI/SemanticFileInventory.cpp
+    )
+endif()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     target_sources(levye PRIVATE
